@@ -16,7 +16,7 @@ dependencies = [
     "modelscope>=1.40.0",
     "numpy>=2.4.6",
     "pandas>=3.0.5",
-    "pymilvus>=3.0.1",
+    "pymilvus[model]>=3.0.1",
     "pymilvus-model>=0.3.2",
     "pymongo>=4.18.1",
     "python-dotenv>=1.2.3",
@@ -25,4 +25,5 @@ dependencies = [
     "torchaudio>=2.11.0",
     "torchvision>=0.29.0",
     "uvicorn>=0.53.0",
+    "transformers>=4.57.6",
 ]

@@ -28,6 +28,7 @@ from app.core.logger import logger
 from app.core.load_prompt import load_prompt
 
 from app.utils.escape_milvus_string_utils import escape_milvus_string
+from app.utils.format_utils import summarize_state
 
 # --- 配置参数 (Configuration) ---
 # 大模型识别商品名称的上下文切片数：取前5个切片，避免上下文过长导致大模型输入超限
@@ -260,7 +261,7 @@ def node_item_name_recognition(state: ImportGraphState) -> ImportGraphState:
          6. 存储向量到向量数据库 kb_item_name (id / file_title / item_name / 稠密 和 稀疏)
      """
     function_name = sys._getframe().f_code.co_name
-    logger.info(f" >>>[{function_name}]正在执行，现在的状态为: {state}")
+    logger.info(f" >>>[{function_name}]正在执行，状态摘要: {summarize_state(state)}")
     add_running_task(state["task_id"], function_name)
 
     try:
@@ -282,7 +283,7 @@ def node_item_name_recognition(state: ImportGraphState) -> ImportGraphState:
         logger.error(f" >>>[{function_name}]执行异常，错误信息：：{str(e)}")
         raise
     finally:
-        logger.info(f" >>>[{function_name}]执行完成，现在的状态为: {state}")
+        logger.info(f" >>>[{function_name}]执行完成，状态摘要: {summarize_state(state)}")
         add_done_task(state["task_id"], function_name)
     return state
 

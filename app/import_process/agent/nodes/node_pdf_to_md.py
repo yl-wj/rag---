@@ -12,6 +12,7 @@ from app.import_process.agent.nodes.node_entry import node_entry
 from app.import_process.agent.state import ImportGraphState, create_default_state
 from app.utils.path_util import PROJECT_ROOT
 from app.utils.task_utils import add_running_task, add_done_task
+from app.utils.format_utils import summarize_state
 """
    node_pdf_to_md 
      参数： state [is_pdf_read_enabled = True | pdf_path = xxx.pdf | local_dir = output ]  
@@ -229,7 +230,7 @@ def node_pdf_to_md(state: ImportGraphState) -> ImportGraphState:
             容错率处理！！ try异常处理
         """
     function_name = sys._getframe().f_code.co_name
-    logger.info(f" >>>[{function_name}]正在执行，现在的状态为: {state}")
+    logger.info(f" >>>[{function_name}]正在执行，状态摘要: {summarize_state(state)}")
     add_running_task(state["task_id"], function_name)
 
     try:
@@ -255,7 +256,7 @@ def node_pdf_to_md(state: ImportGraphState) -> ImportGraphState:
 
 
     finally:
-        logger.info(f" >>>[{function_name}]执行完成，现在的状态为: {state}")
+        logger.info(f" >>>[{function_name}]执行完成，状态摘要: {summarize_state(state)}")
         add_done_task(state["task_id"], function_name)
     return state
 

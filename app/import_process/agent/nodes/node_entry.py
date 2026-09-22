@@ -4,6 +4,7 @@ import sys
 from app.core.logger import logger
 from app.import_process.agent.state import ImportGraphState, create_default_state
 from app.utils.task_utils import add_running_task, add_done_task
+from app.utils.format_utils import summarize_state
 
 
 def node_entry(state: ImportGraphState) -> ImportGraphState:
@@ -23,7 +24,7 @@ def node_entry(state: ImportGraphState) -> ImportGraphState:
          记录任务状态 【哪个任务结束了】 -》 给前端推送信息 （埋点）
     """
     function_name = sys._getframe().f_code.co_name
-    logger.info(f" >>>[{function_name}]正在执行，现在的状态为: {state}")
+    logger.info(f" >>>[{function_name}]正在执行，状态摘要: {summarize_state(state)}")
     add_running_task(state["task_id"],function_name)
 
     local_file_path = state['local_file_path']
@@ -54,7 +55,7 @@ def node_entry(state: ImportGraphState) -> ImportGraphState:
 
 
 
-    logger.info(f" >>>[{function_name}]执行完成，现在的状态为: {state}")
+    logger.info(f" >>>[{function_name}]执行完成，状态摘要: {summarize_state(state)}")
     add_done_task(state["task_id"],function_name)
     return state
 

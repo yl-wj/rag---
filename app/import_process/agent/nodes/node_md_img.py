@@ -63,6 +63,8 @@ from app.core.logger import logger
 from app.utils.rate_limit_utils import apply_api_rate_limit
 # 提示词加载工具
 from app.core.load_prompt import load_prompt
+# 状态日志摘要工具（避免把向量等大体积数据打印到控制台）
+from app.utils.format_utils import summarize_state
 
 # MinIO支持的图片格式集合（小写后缀，统一匹配标准）
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"}
@@ -297,7 +299,7 @@ def node_md_img(state: ImportGraphState) -> ImportGraphState:
     state['md_path'] = new_md_str
     state['md_content'] = new_md_content
 
-    logger.info(f">>> [{function_name}]开始结束了！现在的状态为：{state}")
+    logger.info(f">>> [{function_name}]开始结束了！状态摘要：{summarize_state(state)}")
     add_done_task(state['task_id'], function_name)
 
 

@@ -5,6 +5,7 @@ import re
 from app.core.logger import logger
 from app.import_process.agent.state import ImportGraphState
 from app.utils.task_utils import add_running_task, add_done_task
+from app.utils.format_utils import summarize_state
 from app.utils.path_util import PROJECT_ROOT
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 # --- 配置参数 (Configuration) ---
@@ -219,7 +220,7 @@ def node_document_split(state: ImportGraphState) -> ImportGraphState:
        返回 state 
     """
     function_name = sys._getframe().f_code.co_name
-    logger.info(f" >>>[{function_name}]正在执行，现在的状态为: {state}")
+    logger.info(f" >>>[{function_name}]正在执行，状态摘要: {summarize_state(state)}")
     add_running_task(state["task_id"], function_name)
 
 
@@ -246,7 +247,7 @@ def node_document_split(state: ImportGraphState) -> ImportGraphState:
         logger.error(f" >>>[{function_name}]执行异常，错误信息：：{str(e)}")
         raise
     finally:
-        logger.info(f" >>>[{function_name}]执行完成，现在的状态为: {state}")
+        logger.info(f" >>>[{function_name}]执行完成，状态摘要: {summarize_state(state)}")
         add_done_task(state["task_id"], function_name)
     return state
 

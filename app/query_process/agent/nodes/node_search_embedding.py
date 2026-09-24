@@ -1,14 +1,20 @@
-from .state import ImportGraphState
+import time
 import sys
+from app.utils.task_utils import  add_done_task,add_running_task
 
-def node_pdf_to_md(state: ImportGraphState) -> ImportGraphState:
+def node_search_embedding(state):
     """
-    节点: PDF转Markdown (node_pdf_to_md)
-    为什么叫这个名字: 核心任务是将 PDF 非结构化数据转换为 Markdown 结构化数据。
-    未来要实现:
-    1. 调用 MinerU (magic-pdf) 工具。
-    2. 将 PDF 转换成 Markdown 格式。
-    3. 将结果保存到 state["md_content"]。
+    节点功能：进行向量内容检索
     """
-    print(f">>> [Stub] 执行节点: {sys._getframe().f_code.co_name}")
-    return state
+    print("---量内容检索 开始处理---")
+    add_running_task(state["session_id"], sys._getframe().f_code.co_name, state.get("is_stream"))
+
+    # 搜索假设性答案
+    print("量内容检索答案！！")
+    time.sleep(1)
+
+    # ...
+    add_done_task(state["session_id"], sys._getframe().f_code.co_name, state.get("is_stream"))
+
+    print("---量内容检索 处理结束---")
+    return {"embedding_chunks": []}

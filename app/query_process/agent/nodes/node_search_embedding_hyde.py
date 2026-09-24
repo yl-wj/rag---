@@ -18,3 +18,4 @@ def node_search_embedding_hyde(state):
     add_done_task(state["session_id"], sys._getframe().f_code.co_name, state.get("is_stream"))
 
     print("---HyDE 处理结束---")
+    return {"hyde_embedding_chunks":[]}

@@ -17,3 +17,5 @@ def node_web_search_mcp(state):
     print(f"调用外部mcp引擎")
 
     print("---node-web-search-mcp处理结束---")
+    return {"web_search_docs": []}
+

@@ -1,14 +1,41 @@
-from state import ImportGraphState
+import time
 import sys
+from app.core.logger import logger
+from app.utils.sse_utils import push_to_session, SSEEvent
+from app.utils.task_utils import add_running_task, add_done_task
 
-def node_import_kg(state: ImportGraphState) -> ImportGraphState:
+def node_answer_output(state):
     """
-    节点: 导入知识图谱 (node_import_kg)
-    为什么叫这个名字: 构建 Knowledge Graph (KG) 并存入 Neo4j。
-    未来要实现:
-    1. 调用 LLM 从文本中抽取实体 (Entity) 和关系 (Relation)。
-    2. 连接 Neo4j 数据库。
-    3. 执行 Cypher 语句将图谱数据写入数据库。
+    节点功能：进行过处理可以是流式输出可以整体输出！
     """
-    print(f">>> [Stub] 执行节点: {sys._getframe().f_code.co_name}")
-    return state
+    print("---node_answer_output 节点处理开始---")
+    add_running_task(state["session_id"], sys._getframe().f_code.co_name, state.get("is_stream"))
+
+    session_id = state["session_id"]
+    is_stream = state.get("is_stream", True)
+    base_answer = state.get("answer") or f"这是关于「{state.get('original_query', '当前问题')}」的测试回答，正在演示打字机流式输出效果。"
+    final_text = ""
+
+    if is_stream:
+        for ch in base_answer:
+            final_text += ch
+            push_to_session(session_id, SSEEvent.DELTA, {"delta": ch})
+            time.sleep(0.03)
+
+        image_urls = ["https://example.com/demo-1.png", "https://example.com/demo-2.png"]
+        push_to_session(
+            session_id,
+            SSEEvent.FINAL,
+            {
+                "answer": final_text,
+                "status": "completed",
+                "image_urls": image_urls
+            }
+        )
+        logger.info(f"流式输出完成，总长度: {len(final_text)}")
+    else:
+        final_text = base_answer
+
+    add_done_task(state['session_id'], sys._getframe().f_code.co_name, state.get("is_stream"))
+    print("---node_answer_output 节点处理结束---")
+    return {"answer": final_text}

@@ -12,3 +12,4 @@ def node_rrf(state):
     time.sleep(1)
     # ...
     add_done_task(state['session_id'], sys._getframe().f_code.co_name, state.get("is_stream"))
+    return state

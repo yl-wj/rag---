@@ -26,5 +26,6 @@ volumes/
 Thumbs.db
 
 # ===== 大体积素材 =====
-# 该压缩包约 303MB，超过 Gitee 单文件 100MB 限制，不入库
-doc/设备手册汇总.zip
+# doc/ 下是厂商手册素材（约 706MB，其中「设备手册汇总.zip」单文件 303MB，超过 Gitee 单文件 100MB 限制），
+# 只保留在本地工作区，不入库；需要提交个别示例文档时用 git add -f doc/xxx.pdf 强制添加
+doc/

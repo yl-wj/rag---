@@ -1,6 +1,7 @@
 from pymilvus.model.hybrid import BGEM3EmbeddingFunction
 from app.core.logger import logger
 from app.conf.embedding_config import embedding_config
+from app.lm.model_init_lock import MODEL_INIT_LOCK, assert_weights_materialized
 
 # 模型单例对象，避免重复初始化
 _bge_m3_ef = None
@@ -16,36 +17,49 @@ def get_bge_m3_ef():
         logger.debug("BGE-M3模型单例已存在，直接返回实例")
         return _bge_m3_ef
 
-    # 从环境变量加载配置，无配置则使用默认值
-    # 本地有可以使用本地地址！ 没有使用 "BAAI/bge-m3" 会自动下载！ 如果云端部署也可以使用url地址！
-    model_name = embedding_config.bge_m3_path or "BAAI/bge-m3"
-    device = embedding_config.bge_device or "cpu"
-    use_fp16 = embedding_config.bge_fp16 or False
+    # 加锁串行化初始化：LangGraph 的并行分支会在首个请求时同时触发懒加载，
+    # 而底层 accelerate 的 init_empty_weights 是进程级 monkey-patch，并发加载会残留 meta 参数
+    with MODEL_INIT_LOCK:
+        # 双重检查：等锁期间其它线程可能已经把模型加载好了
+        if _bge_m3_ef is not None:
+            logger.debug("BGE-M3模型已由其它线程初始化完成，直接复用")
+            return _bge_m3_ef
 
-    # 打印模型初始化配置，便于问题排查
-    logger.info(
-        "开始初始化BGE-M3模型",
-        extra={
-            "model_name": model_name,
-            "device": device,
-            "use_fp16": use_fp16,
-            "normalize_embeddings": True
-        }
-    )
+        # 从环境变量加载配置，无配置则使用默认值
+        # 本地有可以使用本地地址！ 没有使用 "BAAI/bge-m3" 会自动下载！ 如果云端部署也可以使用url地址！
+        model_name = embedding_config.bge_m3_path or "BAAI/bge-m3"
+        device = embedding_config.bge_device or "cpu"
+        use_fp16 = embedding_config.bge_fp16 or False
 
-    try:
-        # 初始化BGE-M3模型，开启原生L2归一化（适配Milvus IP内积检索）
-        _bge_m3_ef = BGEM3EmbeddingFunction(
-            model_name=model_name,
-            device=device,
-            use_fp16=use_fp16,
-            normalize_embeddings=True  # 模型原生对稠密+稀疏向量做L2归一化
+        # 打印模型初始化配置，便于问题排查
+        logger.info(
+            "开始初始化BGE-M3模型",
+            extra={
+                "model_name": model_name,
+                "device": device,
+                "use_fp16": use_fp16,
+                "normalize_embeddings": True
+            }
         )
-        logger.success("BGE-M3模型初始化成功，已开启原生L2归一化")
-        return _bge_m3_ef
-    except Exception as e:
-        logger.error(f"BGE-M3模型初始化失败：{str(e)}", exc_info=True)
-        raise  # 向上抛出异常，由调用方处理
+
+        try:
+            # 初始化BGE-M3模型，开启原生L2归一化（适配Milvus IP内积检索）
+            bge_m3_ef = BGEM3EmbeddingFunction(
+                model_name=model_name,
+                device=device,
+                use_fp16=use_fp16,
+                normalize_embeddings=True  # 模型原生对稠密+稀疏向量做L2归一化
+            )
+            # 校验权重确实落到设备上，避免把 meta 状态的坏实例缓存成单例
+            assert_weights_materialized(getattr(bge_m3_ef.model, "model", None), "BGE-M3")
+            _bge_m3_ef = bge_m3_ef
+            logger.success("BGE-M3模型初始化成功，已开启原生L2归一化")
+            return _bge_m3_ef
+        except Exception as e:
+            # 加载失败时不要把半成品留在单例里，否则后续请求会一直失败
+            _bge_m3_ef = None
+            logger.error(f"BGE-M3模型初始化失败：{str(e)}", exc_info=True)
+            raise  # 向上抛出异常，由调用方处理
 
 
 def generate_embeddings(texts):

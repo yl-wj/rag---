@@ -260,7 +260,6 @@ def node_item_name_confirm(state):
         text=state.get("original_query", ""),
         rewritten_query=state.get("rewritten_query", ""),
         item_names=state.get("item_names", []),
-        image_urls=[]
     )
 
     # 记录任务结束
@@ -268,7 +267,11 @@ def node_item_name_confirm(state):
 
     print(f"---node_item_name_confirm---处理结束")
 
-    return {"item_names": ["示例商品"]}
+    # 这里要把改写后的问题、确认的商品名、历史对话一起交给下游节点。
+    # 之前写死的 {"item_names": ["示例商品"]} 会让下游拿到空问题 + 假商品名，
+    # 向量检索因此全部被过滤掉（kb_chunks 检索结果为 0）。
+    state.setdefault("answer", "")
+    return state
 
 
 if __name__ == "__main__":

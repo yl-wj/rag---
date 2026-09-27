@@ -50,7 +50,8 @@ def query_graph(query: str,session_id: str,is_stream: bool):
     try:
         update_task_status(session_id,"processing",is_stream)
         state = create_query_default_state(
-            query=query,
+            # 状态里的字段名是 original_query，之前传成 query= 会导致用户问题在流程中被丢掉
+            original_query=query,
             session_id=session_id,
             is_stream=is_stream,
         )
@@ -82,7 +83,7 @@ def query(request: QueryRequest, background_tasks: BackgroundTasks):
 
 
     else:
-        query_graph(request)
+        query_graph(query, session_id, is_stream)
         answer = get_task_result(session_id,"answer")
         logger.info(f"查询完成，会话id：{session_id}，开启了同步返回，返回答案：{answer}")
         return {

@@ -67,6 +67,11 @@ def step_1_merge_rrf_mcp(state):
 
 def step_2_rerank_doc_list(doc_list, state):
     doc_list_with_score = []
+    # 没有任何召回结果时直接返回：既避免对空列表调用 reranker 触发 IndexError，
+    # 也避免为一次空检索白白加载上 GB 的重排模型
+    if not doc_list:
+        logger.info("无召回结果，跳过重排")
+        return doc_list_with_score
     query_rewritten = state.get("rewritten_query") or state.get("original_query")
     reranker = get_reranker_model()
     rank_list = [ [query_rewritten,doc.get("text")] for doc in doc_list]
@@ -81,6 +86,71 @@ def step_2_rerank_doc_list(doc_list, state):
     logger.info(f"rerank排序，最终结果为:{doc_list_with_score}")
 
     return doc_list_with_score
+
+
+def step_3_prevent_gap(rerank_score_list, state):
+    """
+        对rerank模型打分以后得有序集合进行再次算法筛选！
+        取出动态的topk元素即可
+
+        问题稠密和稀疏向量           =   （问题进行向量混合搜索）
+                                                                        =》 rrf(同源的排序 rank + weight ) => rrf
+        问题+假设性答案稠密和稀疏向量  =   （问题+假设性答案进行向量混合搜索）                                                => rerank => 算法 =》 topk
+                                                                                                         => mcp
+        :param rerank_score_list:
+        :return:
+        """
+    """
+       [
+         {
+               text:内容 snippet content,
+               chunk_id: chunk_id rrf有  mcp None,
+               title: title ,
+               url : rrfNone mcp url ,
+               source: web -> mcp  || local -> rrf ,
+               score: rerank打的分
+         }
+       ]
+    """
+    max_topk = RERANK_MAX_TOPK  # 至多获取的元素的数量
+    min_topk = RERANK_MIN_TOPK  # 至少获取的元素数量
+    gap_abs = RERANK_GAP_ABS  # 断崖的分差    0.9  0.64 =》 0.26 （分）
+    gap_ratio = RERANK_GAP_RATIO  # 断崖的百分比  （1-2）/ 1  =》 0.25 保留
+    topk = min(max_topk, len(rerank_score_list))
+    if topk <= min_topk:
+        topk_doc_list = rerank_score_list[:topk]
+
+    else:
+        pre_score = None
+        for index,item in enumerate(rerank_score_list,start=1):
+
+            current_score = item.get("score",0)
+            if pre_score is None:
+                pre_score = current_score
+                continue
+
+            gap = pre_score - current_score
+            rel = gap / (abs(pre_score) + 1e-6)
+
+            if gap > gap_abs or rel > gap_ratio:
+                topk = index-1
+                break
+
+            pre_score = current_score
+
+
+
+    topk = max(topk,min_topk)
+    topk_doc_list = rerank_score_list[:topk]
+    return topk_doc_list
+
+
+
+
+
+
+
+
 
 
 
@@ -130,7 +200,11 @@ def node_rerank(state):
         ]
         """
     rerank_score_list = step_2_rerank_doc_list(doc_list, state)
-
+    
+    #对得到的chunk进行防断崖处理
+    topk_doc_list = step_3_prevent_gap(rerank_score_list, state)
+    state['reranked_docs'] = topk_doc_list
+    
 
 
     # ...
@@ -146,9 +220,9 @@ if __name__ == "__main__":
     # 1. 模拟数据
     # 1.1 RRF 本地文档数据
     mock_rrf_chunks = [
-        {"chunk_id": "local_1", "content": "RRF是一种倒数排名融合算法", "title": "算法介绍", "score": 0.9},
-        {"chunk_id": "local_2", "content": "BGE是一个强大的重排序模型", "title": "模型介绍", "score": 0.8},
-        {"chunk_id": "local_3", "content": "无关的测试文档内容", "title": "测试文档", "score": 0.1}  # 预期低分
+        {"entity":{"chunk_id": "local_1", "content": "RRF是一种倒数排名融合算法", "title": "算法介绍", "score": 0.9}},
+        {"entity":{"chunk_id": "local_2", "content": "BGE是一个强大的重排序模型", "title": "模型介绍", "score": 0.8}},
+        {"entity":{"chunk_id": "local_3", "content": "无关的测试文档内容", "title": "测试文档", "score": 0.1}}  # 预期低分
     ]
 
     # 1.2 MCP 联网搜索数据

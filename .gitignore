@@ -1,0 +1,30 @@
+# ===== 密钥与本地配置 =====
+# .env 里含百炼 / MinerU 的真实 API Key，deploy/.env 里含数据库密码，绝对不能提交
+.env
+.env.*
+!.env.example
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ===== 项目运行产物 =====
+logs/
+output/
+temp-files/
+
+# ===== Docker 数据落盘（体积大且含状态） =====
+volumes/
+
+# ===== IDE / 操作系统 =====
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# ===== 大体积素材 =====
+# 该压缩包约 303MB，超过 Gitee 单文件 100MB 限制，不入库
+doc/设备手册汇总.zip

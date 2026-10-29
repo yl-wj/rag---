@@ -1,142 +1,44 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RAG查询监控</title>
-  <style>
-    :root{
-      --bg:#f5f7fb; --card:#fff; --text:#1f2d3d; --muted:#7a869a;
-      --ok:#17b26a; --bad:#f04438; --run:#2e90fa; --border:#e6eaf0;
-    }
-    *{box-sizing:border-box}
-    body{margin:0;font-family:"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text)}
-    .wrap{max-width:1200px;margin:24px auto;padding:0 16px}
-    .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
-    .title{font-size:20px;font-weight:700}
-    .ctrl{display:flex;gap:8px}
-    input,button{height:36px;border:1px solid var(--border);border-radius:8px;padding:0 10px;background:#fff}
-    button{cursor:pointer}
-    .cards{display:grid;grid-template-columns:repeat(6,minmax(120px,1fr));gap:10px;margin-bottom:12px}
-    .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px}
-    .k{font-size:12px;color:var(--muted)}
-    .v{font-size:20px;font-weight:700;margin-top:4px}
-    .tbl{background:var(--card);border:1px solid var(--border);border-radius:10px;overflow:hidden}
-    table{width:100%;border-collapse:collapse}
-    th,td{padding:10px;border-bottom:1px solid var(--border);font-size:13px;vertical-align:top}
-    th{background:#fafbfe;text-align:left;color:#445}
-    .tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;color:#fff}
-    .ok{background:var(--ok)} .bad{background:var(--bad)} .run{background:var(--run)}
-    .muted{color:var(--muted)}
-    .q{max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .sid{max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .row:hover{background:#fafcff}
-    .detail{margin-top:12px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px}
-    .line{margin:6px 0;font-size:13px}
-    .mono{font-family:Consolas,monospace}
-  </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fafbfc">
+  <meta name="description" content="言陵智库：导入设备手册，查找知识，获得有据可依的回答。">
+  <title>查询监控 · 言陵智库</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/workspace.css">
+  <script src="/assets/common.js" defer></script>
+  <script src="/assets/monitor.js" defer></script>
 </head>
-<body>
-  <div class="wrap">
-    <div class="top">
-      <div class="title">RAG 查询监控</div>
-      <div class="ctrl">
-        <input id="kw" placeholder="按 query/session_id 过滤" />
-        <button id="btnRefresh">刷新</button>
+<body data-page="monitor">
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <aside class="sidebar" aria-label="工作台导航">
+    <a class="brand" href="/" data-nav="chat"><span class="brand-mark" aria-hidden="true">言</span><span><strong>言陵智库</strong><small>你的知识工作台</small></span></a>
+    <div class="nav-label">工作空间</div>
+    <nav class="nav">      <a href="/" data-nav="chat"><span data-icon="chat" aria-hidden="true"></span>知识问答</a>
+      <a href="/import" data-nav="import"><span data-icon="files" aria-hidden="true"></span>文档导入</a>
+      <a href="/monitor" data-nav="monitor" class="active" aria-current="page"><span data-icon="chart" aria-hidden="true"></span>查询监控</a></nav>
+    <div class="sidebar-note"><strong>让知识，随时可用。</strong>整理一份文档，<br>少一次反复查找。</div>
+    <div class="sidebar-footer"><div class="workspace-avatar" aria-hidden="true">言</div><div><strong>我的知识空间</strong><small>言陵 · Knowledge Base</small></div></div>
+  </aside>
+  <main class="workspace" id="main" tabindex="-1">
+    <header class="topbar"><div class="breadcrumb"><span>工作台</span><i aria-hidden="true">/</i><strong>查询监控</strong></div><div class="health" id="serviceHealth" role="status">正在连接服务</div></header>
+    <div class="page-content monitor-page">
+      <header class="page-heading"><div><div class="eyebrow">了解每一次查询</div><h1>查询监控</h1><p>查看请求状态、处理进度与响应时间。</p></div><button type="button" class="button" id="refresh"><span data-icon="refresh" aria-hidden="true"></span>刷新记录</button></header>
+      <div class="metrics" aria-label="查询统计">
+        <div class="metric"><span>查询总数</span><strong id="metric-total">0</strong></div><div class="metric"><span>已完成</span><strong id="metric-completed">0</strong></div><div class="metric"><span>失败</span><strong id="metric-failed">0</strong></div>
+        <div class="metric"><span>处理中</span><strong id="metric-processing">0</strong></div><div class="metric"><span>成功率</span><strong id="metric-rate">—</strong></div><div class="metric"><span>P95 响应时间</span><strong><b id="metric-p95">—</b><small>秒</small></strong></div>
       </div>
+      <div class="connection-note" id="connectionNote" role="status" hidden>暂时无法连接监控服务，正在自动重试。</div>
+      <div class="monitor-controls"><h2>最近查询</h2><label class="search"><span data-icon="search" aria-hidden="true"></span><span class="sr-only">搜索问题或会话编号</span><input type="search" id="filter" placeholder="搜索问题或会话编号"></label></div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="最近查询记录，可横向滚动"><table><caption class="sr-only">最近 200 条查询的状态、问题和处理时间</caption>
+        <thead><tr><th scope="col">状态</th><th scope="col">问题</th><th scope="col">会话编号</th><th scope="col">耗时</th><th scope="col">已完成 / 进行中</th><th scope="col">更新时间</th><th scope="col">操作</th></tr></thead>
+        <tbody id="requestRows"><tr><td colspan="7" class="table-empty">正在读取查询记录…</td></tr></tbody>
+      </table></div>
+      <div class="monitor-note"><span>最近 200 条记录，每 5 秒自动更新；服务重启后清空。</span><span id="updatedAt">等待更新</span></div>
+      <section class="detail-panel" id="requestDetail" hidden><header><h2>查询详情</h2><button type="button" class="text-button" id="closeDetail" aria-label="关闭查询详情"><span data-icon="close" aria-hidden="true"></span></button></header><dl></dl></section>
     </div>
-
-    <div class="cards">
-      <div class="card"><div class="k">总请求</div><div class="v" id="mTotal">0</div></div>
-      <div class="card"><div class="k">成功</div><div class="v" id="mOk">0</div></div>
-      <div class="card"><div class="k">失败</div><div class="v" id="mFail">0</div></div>
-      <div class="card"><div class="k">处理中</div><div class="v" id="mRun">0</div></div>
-      <div class="card"><div class="k">成功率</div><div class="v" id="mSr">0%</div></div>
-      <div class="card"><div class="k">P95延迟(ms)</div><div class="v" id="mP95">0</div></div>
-    </div>
-
-    <div class="tbl">
-      <table>
-        <thead>
-          <tr>
-            <th>状态</th><th>Session</th><th>问题</th><th>延迟(ms)</th>
-            <th>Done/Running</th><th>答案长度</th><th>更新时间</th><th>操作</th>
-          </tr>
-        </thead>
-        <tbody id="tbody"></tbody>
-      </table>
-    </div>
-
-    <div class="detail" id="detail" style="display:none;"></div>
-  </div>
-
-  <script>
-    const API_BASE = `${location.protocol}//${location.host}`;
-    const tbody = document.getElementById('tbody');
-    const kw = document.getElementById('kw');
-    const detail = document.getElementById('detail');
-    const fmt = ts => ts ? new Date(ts * 1000).toLocaleString('zh-CN') : '-';
-    const esc = s => String(s ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
-
-    function tag(status){
-      if(status === 'completed') return '<span class="tag ok">completed</span>';
-      if(status === 'failed') return '<span class="tag bad">failed</span>';
-      return '<span class="tag run">processing</span>';
-    }
-
-    function setSummary(s){
-      document.getElementById('mTotal').textContent = s.total ?? 0;
-      document.getElementById('mOk').textContent = s.completed ?? 0;
-      document.getElementById('mFail').textContent = s.failed ?? 0;
-      document.getElementById('mRun').textContent = s.processing ?? 0;
-      document.getElementById('mSr').textContent = `${s.success_rate ?? 0}%`;
-      document.getElementById('mP95').textContent = s.p95_latency_ms ?? 0;
-    }
-
-    async function load(){
-      const res = await fetch(`${API_BASE}/query/monitor/recent?limit=200`);
-      const data = await res.json();
-      setSummary(data.summary || {});
-      const k = (kw.value || '').trim().toLowerCase();
-      const items = (data.items || []).filter(x => {
-        const text = `${x.session_id||''} ${x.query||''}`.toLowerCase();
-        return !k || text.includes(k);
-      });
-
-      tbody.innerHTML = items.map(x => `
-        <tr class="row">
-          <td>${tag(x.status)}</td>
-          <td class="sid mono" title="${esc(x.session_id)}">${esc(x.session_id)}</td>
-          <td class="q" title="${esc(x.query)}">${esc(x.query)}</td>
-          <td>${x.latency_ms ?? '-'}</td>
-          <td>${x.done_count ?? 0} / ${x.running_count ?? 0}</td>
-          <td>${x.answer_len ?? 0}</td>
-          <td class="muted">${fmt(x.updated_at)}</td>
-          <td><button onclick="showDetail('${esc(x.session_id)}')">详情</button></td>
-        </tr>
-      `).join('');
-    }
-
-    async function showDetail(sessionId){
-      const res = await fetch(`${API_BASE}/query/monitor/${sessionId}`);
-      const d = await res.json();
-      detail.style.display = 'block';
-      detail.innerHTML = `
-        <div class="line"><b>Session:</b> <span class="mono">${esc(d.session_id)}</span></div>
-        <div class="line"><b>状态:</b> ${esc(d.status)}</div>
-        <div class="line"><b>问题:</b> ${esc(d.query || '')}</div>
-        <div class="line"><b>延迟:</b> ${d.latency_ms ?? '-'} ms</div>
-        <div class="line"><b>Done:</b> ${esc((d.done_list || []).join(' | '))}</div>
-        <div class="line"><b>Running:</b> ${esc((d.running_list || []).join(' | '))}</div>
-        <div class="line"><b>错误:</b> ${esc(d.error || '')}</div>
-      `;
-    }
-
-    document.getElementById('btnRefresh').addEventListener('click', load);
-    kw.addEventListener('input', load);
-    load();
-    setInterval(load, 3000);
-    window.showDetail = showDetail;
-  </script>
+  </main>
 </body>
 </html>

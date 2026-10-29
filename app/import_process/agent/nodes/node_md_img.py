@@ -200,15 +200,15 @@ def step_4_upload_images_and_update_md(summaries, targets, md_content, stem):
         try:
             minio_client.fput_object(
                 bucket_name=minio_config.bucket_name,
-                object_name=f"{minio_config.minio_img_dir}/{stem}/{image_file}",
+                object_name=f"{minio_config.minio_img_dir.strip('/')}/{stem}/{image_file}",
                 # 传入minio 桶后面的命名  xx.png  xx/xxx/xx.png
                 file_path=image_path,
                 content_type="image/jpeg"
             )
             # 上传完毕以后记录
             # 图片地址 = 协议 + 端点 + 桶名 + 对象名  http://47.94.86.115:9000/ 桶名 / 对象名
-            images_url[
-                image_file] = f"http://{minio_config.endpoint}/{minio_config.bucket_name}{minio_config.minio_img_dir}/{stem}/{image_file}"
+            public_url = minio_config.public_url or f"{'https' if minio_config.minio_secure else 'http'}://{minio_config.endpoint}"
+            images_url[image_file] = f"{public_url}/{minio_config.bucket_name}/{minio_config.minio_img_dir.strip('/')}/{stem}/{image_file}"
             logger.info(f"完成图片{image_file}上传，访问地址为：{images_url[image_file]}")
         except Exception as e:
             logger.error(f"上传图片失败：{image_file}，失败原因：{e}")

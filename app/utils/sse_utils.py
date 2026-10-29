@@ -29,10 +29,11 @@ def create_sse_queue(session_id: str) -> "queue.Queue":
     _session_stream[session_id] = q
     return q
 
-def remove_sse_queue(session_id: str):
+def remove_sse_queue(session_id: str, expected_queue=None):
     """移除指定 session 的队列"""
     print(f"[SSE] Removing queue for session: {session_id}")
-    _session_stream.pop(session_id, None)
+    if expected_queue is None or _session_stream.get(session_id) is expected_queue:
+        _session_stream.pop(session_id, None)
 
 def _sse_pack(event: str, data: Dict[str, Any]) -> str:
     """打包 SSE 消息格式"""
@@ -79,7 +80,7 @@ async def sse_generator(session_id: str, request: Request):
                 # 使用 run_in_executor 避免阻塞 async 事件循环
                 msg = await loop.run_in_executor(None, stream_queue.get, True, 1.0)
             except queue.Empty:
-                # print(f"[SSE] Queue empty for {session_id}, waiting...")
+                yield ": keepalive\n\n"
                 continue
 
             event = msg.get("event")
@@ -102,4 +103,4 @@ async def sse_generator(session_id: str, request: Request):
     finally:
         print(f"[SSE] Generator finished for {session_id}")
         # 清理资源
-        remove_sse_queue(session_id)
+        remove_sse_queue(session_id, stream_queue)

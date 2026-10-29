@@ -1,42 +1,136 @@
-# =============================================================================
-# MinIO + Milvus + MongoDB 本地/单机部署编排
-#   - minio       : 对象存储，同时给「应用图片」和「Milvus 内部数据」用
-#   - minio-init  : 一次性任务，建桶 + 配置匿名只读（对应 app/clients/minio_utils.py）
-#   - etcd        : Milvus 的元数据存储（Milvus 官方单机部署依赖）
-#   - milvus      : 向量数据库 standalone，数据落在上面的 minio 里
-#   - attu        : Milvus 可视化客户端（浏览器打开 http://127.0.0.1:8000）
-#   - mongodb     : 历史对话记录（库 kb002 / 集合 chat_message，对应 app/clients/mongo_history_utils.py）
-#
-# 启动：  docker compose up -d
-# 停止：  docker compose down          (数据保留在 ./volumes)
-# 销毁：  docker compose down -v       (会一起删掉数据卷)
-#
-# 变量：默认值都写在本文件里；要改端口/密码/镜像版本，在项目根 .env 里加同名变量即可
-#       （也可以 docker compose --env-file deploy/.env up -d 单独用一份编排变量文件）
-# =============================================================================
 name: rag-infra
 
+x-backend: &backend
+  image: rag-backend:local
+  build:
+    context: .
+    dockerfile: Dockerfile
+    target: runtime
+    args:
+      PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+  env_file:
+    - .env
+  environment: &app-env
+    PROJECT_ROOT: /app
+    MILVUS_URL: http://milvus:19530
+    MONGO_URL: mongodb://${MONGO_ROOT_USER:-root}:${MONGO_ROOT_PASSWORD:-root123456}@mongodb:27017/?authSource=admin
+    MONGO_DB_NAME: ${MONGO_DB_NAME:-kb002}
+    MINIO_ENDPOINT: minio:9000
+    MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-${MINIO_ACCESS_KEY:-minioadmin}}
+    MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-${MINIO_SECRET_KEY:-minioadmin}}
+    MINIO_BUCKET_NAME: ${APP_BUCKET:-${MINIO_BUCKET_NAME:-knowledge-base-files}}
+    MINIO_IMG_DIR: ${MINIO_IMG_DIR:-/upload-images}
+    MINIO_PUBLIC_URL: /files
+    MINIO_SECURE: "false"
+    MILVUS_BUCKET: ${MILVUS_BUCKET:-milvus}
+    BGE_M3_PATH: /models/bge-m3
+    BGE_RERANKER_LARGE: /models/reranker
+    BGE_DEVICE: cpu
+    BGE_RERANKER_DEVICE: cpu
+    BGE_FP16: "0"
+    BGE_RERANKER_FP16: "0"
+    HF_HOME: /app/cache/huggingface
+    MODELSCOPE_CACHE: /app/cache/modelscope
+    MODELSCOPE_OFFLINE: "1"
+    HF_HUB_OFFLINE: "1"
+    MD_ROOT_DIR: /app/output
+    LLM_DEFAULT_TEMPERATURE: ${LLM_DEFAULT_TEMPERATURE:-0.2}
+    CHUNKS_COLLECTION: ${CHUNKS_COLLECTION:-kb_chunks}
+    ITEM_NAME_COLLECTION: ${ITEM_NAME_COLLECTION:-kb_item_names}
+    ENTITY_NAME_COLLECTION: ${ENTITY_NAME_COLLECTION:-kb_entity_names}
+    OMP_NUM_THREADS: ${MODEL_CPU_THREADS:-4}
+    TOKENIZERS_PARALLELISM: "false"
+  volumes:
+    - type: bind
+      source: ${BGE_M3_PATH:-./models/bge-m3}
+      target: /models/bge-m3
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${BGE_RERANKER_LARGE:-./models/bge-reranker-large}
+      target: /models/reranker
+      read_only: true
+      bind:
+        create_host_path: false
+    - ./output:/app/output
+    - ./logs:/app/logs
+    - model-cache:/app/cache
+  restart: unless-stopped
+  init: true
+  networks:
+    - rag-net
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+    interval: 15s
+    timeout: 5s
+    retries: 5
+    start_period: 20s
+
 services:
-  # --------------------------------------------------------------------------
-  # MinIO：S3 兼容对象存储
-  # 应用侧用 127.0.0.1:9000，控制台 http://127.0.0.1:9001
-  # --------------------------------------------------------------------------
+  frontend:
+    image: rag-frontend:local
+    build:
+      context: .
+      dockerfile: deploy/frontend.Dockerfile
+    container_name: rag-frontend
+    ports:
+      - "${WEB_BIND_HOST:-0.0.0.0}:${WEB_PORT:-8080}:80"
+    depends_on:
+      query-api:
+        condition: service_healthy
+      import-api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - rag-net
+
+  query-api:
+    <<: *backend
+    container_name: rag-query-api
+    command: ["python", "-m", "uvicorn", "app.query_process.api.query_server:app", "--host", "0.0.0.0", "--port", "8008", "--workers", "1"]
+    ports:
+      - "127.0.0.1:${QUERY_API_PORT:-8008}:8008"
+    depends_on:
+      milvus:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8008/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  import-api:
+    <<: *backend
+    container_name: rag-import-api
+    command: ["python", "-m", "uvicorn", "app.import_process.api.import_server:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+    ports:
+      - "127.0.0.1:${IMPORT_API_PORT:-8000}:8000"
+    depends_on:
+      milvus:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
   minio:
-    image: ${MINIO_IMAGE:-quay.io/minio/minio:latest}
+    image: ${MINIO_IMAGE:-ghcr.io/coollabsio/minio@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9}
     container_name: ${MINIO_CONTAINER_NAME:-rag-minio}
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
-      # 浏览器直接访问图片 URL 时需要跨域/直链，保持默认即可
-      MINIO_BROWSER_REDIRECT_URL: http://127.0.0.1:${MINIO_CONSOLE_PORT:-9001}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-${MINIO_ACCESS_KEY:-minioadmin}}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-${MINIO_SECRET_KEY:-minioadmin}}
     ports:
-      - "${MINIO_API_PORT:-9000}:9000"       # S3 API（应用用这个）
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"   # Web 控制台
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - ${MINIO_DATA_DIR:-./volumes/minio/data}:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD-SHELL", "mc alias set health http://127.0.0.1:9000 \"$$MINIO_ROOT_USER\" \"$$MINIO_ROOT_PASSWORD\" >/dev/null && mc ready health"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -45,39 +139,26 @@ services:
     networks:
       - rag-net
 
-  # --------------------------------------------------------------------------
-  # 一次性初始化：创建 bucket + 配置匿名只读策略
-  # 与 app/clients/minio_utils.py 里的逻辑保持一致：
-  #   桶 = knowledge-base-files，允许匿名 GetObject（md 里图片走直链）
-  # --------------------------------------------------------------------------
   minio-init:
-    image: ${MC_IMAGE:-quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z}
-    container_name: ${MINIO_INIT_CONTAINER_NAME:-rag-minio-init}
+    image: rag-storage-init:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: storage-init
+    container_name: rag-minio-init
+    environment:
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-${MINIO_ACCESS_KEY:-minioadmin}}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-${MINIO_SECRET_KEY:-minioadmin}}
+      MINIO_BUCKET_NAME: ${APP_BUCKET:-${MINIO_BUCKET_NAME:-knowledge-base-files}}
+      MILVUS_BUCKET: ${MILVUS_BUCKET:-milvus}
     depends_on:
       minio:
         condition: service_healthy
     restart: "no"
-    entrypoint: ["/bin/sh", "-c"]
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
-      APP_BUCKET: ${APP_BUCKET:-knowledge-base-files}
-      MILVUS_BUCKET: ${MILVUS_BUCKET:-milvus}
-    command:
-      - |
-        set -e
-        mc alias set rag http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
-        mc mb --ignore-existing "rag/$$APP_BUCKET"
-        mc mb --ignore-existing "rag/$$MILVUS_BUCKET"
-        mc anonymous set download "rag/$$APP_BUCKET"
-        echo "--- buckets ---"
-        mc ls rag
     networks:
       - rag-net
 
-  # --------------------------------------------------------------------------
-  # etcd：Milvus 元数据
-  # --------------------------------------------------------------------------
   etcd:
     image: ${ETCD_IMAGE:-quay.io/coreos/etcd:v3.5.33}
     container_name: ${ETCD_CONTAINER_NAME:-rag-etcd}
@@ -86,28 +167,19 @@ services:
       ETCD_AUTO_COMPACTION_RETENTION: "1000"
       ETCD_QUOTA_BACKEND_BYTES: "4294967296"
       ETCD_SNAPSHOT_COUNT: "50000"
-    command:
-      - etcd
-      - -advertise-client-urls=http://etcd:2379
-      - -listen-client-urls=http://0.0.0.0:2379
-      - --data-dir
-      - /etcd
+    command: ["etcd", "--advertise-client-urls=http://etcd:2379", "--listen-client-urls=http://0.0.0.0:2379", "--data-dir=/etcd"]
     volumes:
       - ${ETCD_DATA_DIR:-./volumes/etcd}:/etcd
     healthcheck:
       test: ["CMD", "etcdctl", "endpoint", "health"]
-      interval: 30s
-      timeout: 20s
-      retries: 5
+      interval: 15s
+      timeout: 10s
+      retries: 8
       start_period: 15s
     restart: unless-stopped
     networks:
       - rag-net
 
-  # --------------------------------------------------------------------------
-  # Milvus standalone
-  # 元数据 -> etcd，对象数据 -> minio（同一个 MinIO 实例，独立 bucket）
-  # --------------------------------------------------------------------------
   milvus:
     image: ${MILVUS_IMAGE:-milvusdb/milvus:v3.0.2}
     container_name: ${MILVUS_CONTAINER_NAME:-rag-milvus}
@@ -116,91 +188,49 @@ services:
       - seccomp:unconfined
     environment:
       DEPLOY_MODE: STANDALONE
-      # --- 元数据 ---
       ETCD_ENDPOINTS: etcd:2379
-      # --- 对象存储（走内网服务名 minio:9000）---
       COMMON_STORAGETYPE: remote
       MINIO_ADDRESS: minio:9000
-      MINIO_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      MINIO_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-${MINIO_ACCESS_KEY:-minioadmin}}
+      MINIO_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-${MINIO_SECRET_KEY:-minioadmin}}
       MINIO_BUCKET_NAME: ${MILVUS_BUCKET:-milvus}
       MINIO_USE_SSL: "false"
-      # --- 让 Milvus 内部访问 MinIO 使用的路径前缀，与应用桶隔离 ---
       MINIO_ROOT_PATH: ${MILVUS_MINIO_ROOT_PATH:-milvus-data}
     ports:
-      - "${MILVUS_PORT:-19530}:19530"                  # gRPC / HTTP SDK
-      - "${MILVUS_METRICS_PORT:-9091}:9091"            # metrics + /healthz
+      - "127.0.0.1:${MILVUS_PORT:-19530}:19530"
+      - "127.0.0.1:${MILVUS_METRICS_PORT:-9091}:9091"
     volumes:
       - ${MILVUS_DATA_DIR:-./volumes/milvus}:/var/lib/milvus
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
-      interval: 30s
-      timeout: 20s
-      retries: 5
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9091/healthz"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
       start_period: 90s
     depends_on:
       etcd:
         condition: service_healthy
       minio:
         condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
     restart: unless-stopped
     networks:
       - rag-net
 
-  # --------------------------------------------------------------------------
-  # Attu：Milvus 可视化客户端
-  # 注意：真正连 Milvus 的是 Attu 容器里的 Node 服务端，不是浏览器，
-  # 所以 MILVUS_URL 必须是「容器能访问到的地址」-> 同一网络里直接用 milvus:19530。
-  # 浏览器访问 http://127.0.0.1:${ATTU_PORT} ，连接页会默认填好这个地址，点 Connect 即可。
-  # --------------------------------------------------------------------------
-  attu:
-    image: ${ATTU_IMAGE:-zilliz/attu:v2.4.0}
-    container_name: ${ATTU_CONTAINER_NAME:-rag-attu}
-    environment:
-      MILVUS_URL: ${ATTU_MILVUS_URL:-milvus:19530}
-      HOST_URL: ${ATTU_HOST_URL:-http://127.0.0.1:8000}
-      SERVER_PORT: "3000"
-      ATTU_LOG_LEVEL: ${ATTU_LOG_LEVEL:-info}
-    ports:
-      - "${ATTU_PORT:-8000}:3000"
-    healthcheck:
-      test:
-        - CMD
-        - node
-        - -e
-        - "require('http').get('http://127.0.0.1:3000/api/v1/healthy',r=>process.exit(r.statusCode<400?0:1)).on('error',()=>process.exit(1))"
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 20s
-    depends_on:
-      milvus:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - rag-net
-
-  # --------------------------------------------------------------------------
-  # MongoDB：历史对话记录（库 kb002 / 集合 chat_message）存储
-  # 应用侧 .env 的 MONGO_URL 指到 127.0.0.1:27017（带账号，authSource=admin）
-  # 数据落在 ./volumes/mongodb/data
-  # --------------------------------------------------------------------------
   mongodb:
     image: ${MONGO_IMAGE:-mongo:8.0}
     container_name: ${MONGO_CONTAINER_NAME:-rag-mongodb}
     environment:
-      # 只在数据目录为空（首次启动）时生效；改完想重设账号得清空 ./volumes/mongodb/data
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-root}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-root123456}
       MONGO_INITDB_DATABASE: ${MONGO_DB_NAME:-kb002}
     ports:
-      - "${MONGO_PORT:-27017}:27017"
+      - "127.0.0.1:${MONGO_PORT:-27017}:27017"
     volumes:
       - ${MONGO_DATA_DIR:-./volumes/mongodb/data}:/data/db
     healthcheck:
-      test:
-        - CMD-SHELL
-        - 'mongosh --quiet --host 127.0.0.1 --port 27017 -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --eval "db.adminCommand({ ping: 1 }).ok" | grep -q 1'
+      test: ["CMD-SHELL", "mongosh --quiet --host 127.0.0.1 --port 27017 -u \"$$MONGO_INITDB_ROOT_USERNAME\" -p \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval \"quit(db.adminCommand({ping:1}).ok ? 0 : 1)\""]
       interval: 15s
       timeout: 10s
       retries: 12
@@ -208,6 +238,34 @@ services:
     restart: unless-stopped
     networks:
       - rag-net
+
+  attu:
+    image: ${ATTU_IMAGE:-zilliz/attu:v3.0.0}
+    container_name: ${ATTU_CONTAINER_NAME:-rag-attu}
+    environment:
+      MILVUS_ADDRESS: milvus:19530
+      MILVUS_NAME: 言陵智库
+      ATTU_AUTH_MODE: local
+    volumes:
+      - attu-data:/data
+    ports:
+      - "127.0.0.1:${ATTU_PORT:-8081}:3000"
+    depends_on:
+      milvus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - rag-net
+
+volumes:
+  model-cache:
+  attu-data:
 
 networks:
   rag-net:

@@ -34,10 +34,10 @@ def router(state: QueryGraphState):
         return "node_search_embedding","node_web_search_mcp","node_search_embedding_hyde"
 
 builder.add_conditional_edges("node_item_name_confirm",router,{"node_search_embedding":"node_search_embedding",
+                                                                "node_answer_output":"node_answer_output",
                                                                 "node_web_search_mcp":"node_web_search_mcp",
                                                                 "node_search_embedding_hyde":"node_search_embedding_hyde"})
-builder.add_edge("node_web_search_mcp","node_rrf")
-builder.add_edge("node_search_embedding_hyde","node_rrf")
+builder.add_edge(["node_search_embedding", "node_web_search_mcp", "node_search_embedding_hyde"], "node_rrf")
 builder.add_edge("node_rrf","node_rerank")
 builder.add_edge("node_rerank","node_answer_output")
 builder.add_edge("node_answer_output",END)

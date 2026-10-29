@@ -23,7 +23,7 @@ def step_1_check_answer(state):
             push_to_session(state["session_id"], SSEEvent.DELTA, {"delta": answer})
 
         else:
-            set_task_result(state, "answer", answer)
+            set_task_result(state["session_id"], "answer", answer)
 
         return True
 
@@ -191,11 +191,7 @@ def node_answer_output(state):
         answer = step_3_create_answer(state,prompt)
         #4. 提取原来topklist中的图片地址，单独返回【see】
         image_urls = step_4_extract_images_url(state)
-        if image_urls:
-            push_to_session(state["session_id"], SSEEvent.FINAL, {"answer": answer,
-                                                                  "status":"completed",
-                                                                  "image_urls": image_urls})
-            state['image_urls'] = image_urls
+        state['image_urls'] = image_urls
     #5. 对话的聊天记录（用户 user/助手 assistant）存到mongodb中
     step_5_save_chat_history(state)
     add_done_task(state['session_id'], sys._getframe().f_code.co_name, state.get("is_stream"))

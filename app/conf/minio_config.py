@@ -16,6 +16,7 @@ class MinIOConfig:
     bucket_name: str # MinIO默认存储桶名（知识库文件专用）
     minio_img_dir: str #Minio存储图片的文件夹
     minio_secure: bool # 是否使用ssl加密 http 还是 https
+    public_url: str = "" # 浏览器可访问的前缀，与容器内 endpoint 分开
 
 
 # 实例化MinIO配置对象，自动从.env读取配置并绑定
@@ -25,5 +26,6 @@ minio_config = MinIOConfig(
     secret_key=os.getenv("MINIO_SECRET_KEY"),
     bucket_name=os.getenv("MINIO_BUCKET_NAME"),
     minio_img_dir=os.getenv("MINIO_IMG_DIR"),
-    minio_secure=os.getenv("MINIO_SECURE") == "True"
+    minio_secure=os.getenv("MINIO_SECURE", "false").lower() == "true",
+    public_url=os.getenv("MINIO_PUBLIC_URL", "").rstrip("/")
 )

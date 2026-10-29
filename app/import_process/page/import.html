@@ -1,350 +1,45 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>文件导入服务</title>
-    <style>
-        body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background-color: #f5f7fa;
-            margin: 0;
-            padding: 20px;
-            display: flex;
-            justify-content: center;
-        }
-        .container {
-            width: 100%;
-            max-width: 800px;
-            background-color: white;
-            padding: 30px;
-            border-radius: 12px;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
-        }
-        h1 {
-            color: #2c3e50;
-            text-align: center;
-            margin-bottom: 30px;
-        }
-        .upload-area {
-            border: 2px dashed #3498db;
-            border-radius: 8px;
-            padding: 40px;
-            text-align: center;
-            cursor: pointer;
-            transition: background-color 0.3s;
-            margin-bottom: 20px;
-        }
-        .upload-area:hover {
-            background-color: #ecf6fd;
-        }
-        .upload-icon {
-            font-size: 48px;
-            color: #3498db;
-            margin-bottom: 10px;
-        }
-        .file-input {
-            display: none;
-        }
-        .btn {
-            background-color: #3498db;
-            color: white;
-            border: none;
-            padding: 10px 20px;
-            border-radius: 6px;
-            cursor: pointer;
-            font-size: 16px;
-            transition: background-color 0.3s;
-        }
-        .btn:hover {
-            background-color: #2980b9;
-        }
-        .btn:disabled {
-            background-color: #bdc3c7;
-            cursor: not-allowed;
-        }
-        .file-list {
-            margin-top: 30px;
-        }
-        .file-item {
-            background-color: #fff;
-            border: 1px solid #e0e0e0;
-            border-radius: 6px;
-            padding: 15px;
-            margin-bottom: 10px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-        .file-info {
-            display: flex;
-            flex-direction: column;
-            flex: 1;
-            margin-right: 20px;
-        }
-        .file-name {
-            font-weight: 600;
-            color: #333;
-        }
-        .file-size {
-            font-size: 12px;
-            color: #7f8c8d;
-            margin-top: 4px;
-        }
-        .status-badge {
-            padding: 5px 10px;
-            border-radius: 15px;
-            font-size: 12px;
-            font-weight: bold;
-            color: white;
-            min-width: 80px;
-            text-align: center;
-        }
-        .status-uploading { background-color: #f39c12; }
-        .status-processing { background-color: #3498db; }
-        .status-completed { background-color: #2ecc71; }
-        .status-error { background-color: #e74c3c; }
-
-        /* 简单的进度条 */
-        .progress-bar-container {
-            width: 100%;
-            height: 4px;
-            background-color: #f0f0f0;
-            margin-top: 8px;
-            border-radius: 2px;
-            overflow: hidden;
-            display: none;
-        }
-        .progress-bar {
-            height: 100%;
-            background-color: #f39c12;
-            width: 0%;
-            transition: width 0.3s, background-color 0.3s;
-        }
-
-        /* 任务日志（可展开/收起） */
-        .log-details {
-            margin-top: 8px;
-            font-size: 12px;
-            color: #7f8c8d;
-        }
-        .log-details summary {
-            cursor: pointer;
-            user-select: none;
-            color: #6c7a89;
-        }
-        .log-list {
-            margin: 6px 0 0 16px;
-            padding: 0;
-        }
-        .log-list li {
-            margin: 2px 0;
-            line-height: 1.4;
-        }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fafbfc">
+  <meta name="description" content="言陵智库：导入设备手册，查找知识，获得有据可依的回答。">
+  <title>文档导入 · 言陵智库</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/workspace.css">
+  <script src="/assets/common.js" defer></script>
+  <script src="/assets/import.js" defer></script>
 </head>
-<body>
-
-<div class="container">
-    <h1>📄 知识库文件导入</h1>
-
-    <div class="upload-area" id="dropZone" onclick="document.getElementById('fileInput').click()">
-        <div class="upload-icon">☁️</div>
-        <p>点击或拖拽文件到此处 (PDF/MD)</p>
-        <input type="file" id="fileInput" class="file-input" multiple accept=".pdf,.md">
+<body data-page="import">
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <aside class="sidebar" aria-label="工作台导航">
+    <a class="brand" href="/" data-nav="chat"><span class="brand-mark" aria-hidden="true">言</span><span><strong>言陵智库</strong><small>你的知识工作台</small></span></a>
+    <div class="nav-label">工作空间</div>
+    <nav class="nav">      <a href="/" data-nav="chat"><span data-icon="chat" aria-hidden="true"></span>知识问答</a>
+      <a href="/import" data-nav="import" class="active" aria-current="page"><span data-icon="files" aria-hidden="true"></span>文档导入</a>
+      <a href="/monitor" data-nav="monitor"><span data-icon="chart" aria-hidden="true"></span>查询监控</a></nav>
+    <div class="sidebar-note"><strong>让知识，随时可用。</strong>整理一份文档，<br>少一次反复查找。</div>
+    <div class="sidebar-footer"><div class="workspace-avatar" aria-hidden="true">言</div><div><strong>我的知识空间</strong><small>言陵 · Knowledge Base</small></div></div>
+  </aside>
+  <main class="workspace" id="main" tabindex="-1">
+    <header class="topbar"><div class="breadcrumb"><span>工作台</span><i aria-hidden="true">/</i><strong>文档导入</strong></div><div class="health" id="serviceHealth" role="status">正在连接服务</div></header>
+    <div class="page-content">
+      <header class="page-heading"><div><div class="eyebrow">构建你的知识库</div><h1>文档导入</h1><p>上传设备手册与说明文档，让需要的知识更容易找到。</p></div><a href="/" data-nav="chat" class="button">前往问答<span data-icon="arrow" aria-hidden="true"></span></a></header>
+      <div class="import-grid"><section aria-label="上传与导入记录">
+        <div class="dropzone" id="dropZone"><div class="dropzone-icon"><span data-icon="upload" aria-hidden="true"></span></div><h2>将文档拖到这里</h2><p>PDF 或 Markdown · 支持多选 · 单个文件不超过 100 MB</p>
+          <input class="sr-only" type="file" id="fileInput" accept=".pdf,.md" multiple aria-label="选择需要导入的文档" tabindex="-1"><button type="button" class="button primary" id="chooseFiles"><span data-icon="plus" aria-hidden="true"></span>选择文档</button>
+        </div>
+        <div class="section-title"><h2>导入记录</h2><div class="mini-stats"><span>全部<strong id="totalFiles">0</strong></span><span>处理中<strong id="processingFiles">0</strong></span><span>已完成<strong id="completedFiles">0</strong></span></div></div>
+        <div class="file-list" id="fileList" aria-label="文件导入记录"><div class="empty-state" id="emptyFiles"><span data-icon="files" aria-hidden="true"></span><strong>还没有导入文档</strong><span>上传第一份手册，开始积累知识。</span></div></div>
+      </section><aside class="import-help" aria-label="导入说明">
+        <h2>从文档到答案</h2>
+        <div class="help-step"><span class="step-number">1</span><div><strong>解析文档</strong><p>提取正文与图片，保留内容结构。</p></div></div>
+        <div class="help-step"><span class="step-number">2</span><div><strong>建立索引</strong><p>按语义整理，让相关知识更容易被找到。</p></div></div>
+        <div class="help-step"><span class="step-number">3</span><div><strong>开始提问</strong><p>导入完成后，前往知识问答查询文档内容。</p></div></div>
+        <p class="help-note">建议使用清晰、完整的设备手册。文档会依次处理，进度自动更新。</p>
+      </aside></div>
     </div>
-
-    <div id="fileList" class="file-list">
-        <!-- 文件列表将在这里生成 -->
-    </div>
-</div>
-
-<script>
-    const dropZone = document.getElementById('dropZone');
-    const fileInput = document.getElementById('fileInput');
-    const fileList = document.getElementById('fileList');
-
-    // 模拟后端API地址
-    const API_BASE = 'http://127.0.0.1:8000';
-
-    dropZone.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        dropZone.style.backgroundColor = '#ecf6fd';
-    });
-
-    dropZone.addEventListener('dragleave', (e) => {
-        e.preventDefault();
-        dropZone.style.backgroundColor = '';
-    });
-
-    dropZone.addEventListener('drop', (e) => {
-        e.preventDefault();
-        dropZone.style.backgroundColor = '';
-        handleFiles(e.dataTransfer.files);
-    });
-
-    fileInput.addEventListener('change', (e) => {
-        handleFiles(e.target.files);
-    });
-
-    function handleFiles(files) {
-        Array.from(files).forEach(uploadFile);
-    }
-
-    function updateProgressBar(bar, percentage) {
-        bar.style.width = percentage + '%';
-        if (percentage >= 100) {
-            bar.style.backgroundColor = '#3498db'; // 蓝色
-        } else {
-            bar.style.backgroundColor = '#f39c12'; // 橘红色
-        }
-    }
-
-    async function uploadFile(file) {
-        // 创建文件项UI
-        const id = 'file-' + Math.random().toString(36).substr(2, 9);
-        const html = `
-            <div class="file-item" id="${id}">
-                <div class="file-info">
-                    <span class="file-name">${file.name}</span>
-                    <span class="file-size">${(file.size / 1024).toFixed(2)} KB</span>
-                    <div class="progress-bar-container">
-                        <div class="progress-bar"></div>
-                    </div>
-                    <details class="log-details">
-                        <summary>日志（点击展开）</summary>
-                        <ul class="log-list"></ul>
-                    </details>
-                </div>
-                <div class="status-badge status-uploading">上传中...</div>
-            </div>
-        `;
-        fileList.insertAdjacentHTML('afterbegin', html);
-        const itemEl = document.getElementById(id);
-        const statusBadge = itemEl.querySelector('.status-badge');
-        const progressBar = itemEl.querySelector('.progress-bar');
-        const progressContainer = itemEl.querySelector('.progress-bar-container');
-        const logDetails = itemEl.querySelector('.log-details');
-        const logSummary = itemEl.querySelector('.log-details summary');
-        const logListEl = itemEl.querySelector('.log-list');
-
-        // 构建FormData
-        const formData = new FormData();
-        formData.append('files', file);
-
-        try {
-            // 1. 上传文件
-            progressContainer.style.display = 'block';
-            // 模拟上传进度
-            updateProgressBar(progressBar, 50);
-
-            const response = await fetch(`${API_BASE}/upload`, {
-                method: 'POST',
-                body: formData
-            });
-
-            if (!response.ok) throw new Error('Upload failed');
-
-            const result = await response.json();
-            const taskId = result.task_ids[0]; // 假设一次传一个或取第一个
-
-            // 上传完成，进入处理中，进度固定为30%
-            updateProgressBar(progressBar, 30);
-            statusBadge.textContent = '处理中...';
-            statusBadge.className = 'status-badge status-processing';
-
-            // 2. 轮询状态
-            pollStatus(taskId, itemEl);
-
-        } catch (error) {
-            console.error(error);
-            statusBadge.textContent = '失败';
-            statusBadge.className = 'status-badge status-error';
-        }
-    }
-
-    function normalizeDoneLog(text) {
-        // 后端可能返回中文节点名，也可能已拼接“已完成”
-        if (typeof text !== 'string') return String(text);
-        return text.endsWith('已完成') ? text : `${text}已完成`;
-    }
-
-    function normalizeRunningLog(text) {
-        // 后端可能返回中文节点名，也可能已拼接“正在进行.../处理中...”
-        if (typeof text !== 'string') return String(text);
-        if (text.startsWith('正在进行')) return text.endsWith('...') ? text : `${text}...`;
-        return `正在进行${text}...`;
-    }
-
-    function renderLogs(itemEl, doneList, runningList) {
-        const logSummary = itemEl.querySelector('.log-details summary');
-        const logListEl = itemEl.querySelector('.log-list');
-        const logDetails = itemEl.querySelector('.log-details');
-
-        const done = Array.isArray(doneList) ? doneList : [];
-        const running = Array.isArray(runningList) ? runningList : [];
-
-        // 更新 summary（即使收起也能看到进度）
-        logSummary.textContent = `日志（已完成${done.length}，进行中${running.length}，点击展开）`;
-
-        // 清空并重建列表
-        logListEl.innerHTML = '';
-        const lines = [
-            ...done.map(normalizeDoneLog),
-            ...running.map(normalizeRunningLog),
-        ];
-
-        if (lines.length === 0) {
-            const li = document.createElement('li');
-            li.textContent = '暂无日志';
-            logListEl.appendChild(li);
-        } else {
-            for (const line of lines) {
-                const li = document.createElement('li');
-                li.textContent = line;
-                logListEl.appendChild(li);
-            }
-        }
-
-        // 如果没有任何日志，默认收起；否则保持用户选择
-        if (lines.length === 0) {
-            logDetails.open = false;
-        }
-    }
-
-    function pollStatus(taskId, itemEl) {
-        const statusBadge = itemEl.querySelector('.status-badge');
-        const progressBar = itemEl.querySelector('.progress-bar');
-
-        const interval = setInterval(async () => {
-            try {
-                const res = await fetch(`${API_BASE}/status/${taskId}`);
-                const data = await res.json();
-
-                // 渲染日志（done/running）
-                renderLogs(itemEl, data.done_list, data.running_list);
-
-                if (data.status === 'completed') {
-                    statusBadge.textContent = '已完成';
-                    statusBadge.className = 'status-badge status-completed';
-                    updateProgressBar(progressBar, 100);
-                    clearInterval(interval);
-                } else if (data.status === 'processing') {
-                    // 保持处理中状态
-                    statusBadge.textContent = '处理中...';
-                    // 确保进度为30%
-                     updateProgressBar(progressBar, 30);
-                } else if (data.status === 'failed') {
-                    statusBadge.textContent = '失败';
-                    statusBadge.className = 'status-badge status-error';
-                    clearInterval(interval);
-                }
-            } catch (e) {
-                console.error('Polling error', e);
-            }
-        }, 2000); // 每2秒轮询一次
-    }
-</script>
-
+  </main>
 </body>
 </html>

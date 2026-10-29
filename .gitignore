@@ -14,6 +14,7 @@ venv/
 # ===== 项目运行产物 =====
 logs/
 output/
+models/
 temp-files/
 
 # ===== Docker 数据落盘（体积大且含状态） =====

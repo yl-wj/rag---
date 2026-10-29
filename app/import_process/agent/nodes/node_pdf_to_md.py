@@ -5,7 +5,6 @@ import time
 import zipfile
 from pathlib import Path
 from app.conf.mineru_config import mineru_config
-from pymupdf.mupdf import pdf_signature_drop_distinguished_name
 import requests
 from app.core.logger import logger
 from app.import_process.agent.nodes.node_entry import node_entry

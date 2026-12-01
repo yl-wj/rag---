@@ -99,3 +99,16 @@ class EmbeddingIndex:
                     column = vocabulary[token]
                     matrix[i, column] = (1 + np.log(count)) * idf[column]
         return self._normalize(matrix)
+#假设词表只有 3 个词：
+# vocabulary = ["sensor", "cnt", "ecg"]
+# idf = [1.0, 2.0, 2.5]（sensor 常见所以 IDF 低，ecg 稀有所以 IDF 高）
+# 现在有一段文本分词结果是 ["sensor", "sensor", "cnt"]（sensor 2 次，cnt 1 次，ecg 0 次）：
+# 填原始权重：
+# 列 0（sensor）：$(1 + \ln 2) \times 1.0 \approx 1.693$
+# 列 1（cnt）：$(1 + \ln 1) \times 2.0 = 2.0$
+# 列 2（ecg）：0.0
+# 得到行向量 [1.693, 2.0, 0.0]
+# 2.L2 归一化：
+# 模长 $\sqrt{1.693^2 + 2.0^2 + 0^2} \approx 2.620$
+# 除以模长得到最终向量：[0.646, 0.763, 0.0]
+# 当用户问含 cnt 的问题时，查询向量在列 1 也有很高的值，两者做点积 matrix @ vector 就会得到高相似度分数，把这段论文召回出来。

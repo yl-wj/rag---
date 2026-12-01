@@ -126,7 +126,7 @@ def split_page(text: str, size: int, overlap: int) -> list[str]:
         start = max(start + 1, end - overlap)
     return chunks
 
-
+#从一段长文本里，截取一个包含"查询关键词最密集区域"的连续片段，用于展示/引用时突出相关上下文。
 def excerpt(text: str, query: str, limit: int = 460) -> str:
     """Return an exact contiguous excerpt, including the neighborhood of matching terms."""
     if len(text) <= limit:

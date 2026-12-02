@@ -51,6 +51,23 @@ CREATE TABLE IF NOT EXISTS evidence_fts (
  evidence_id VARCHAR(96) PRIMARY KEY, paper_id VARCHAR(96) NOT NULL, terms LONGTEXT NOT NULL,
  INDEX fts_paper (paper_id), FULLTEXT INDEX fts_terms (terms)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+CREATE TABLE IF NOT EXISTS paper_assets (
+ id VARCHAR(128) PRIMARY KEY, paper_id VARCHAR(96) NOT NULL,
+ kind VARCHAR(32) NOT NULL, label VARCHAR(128) NOT NULL, page INT NOT NULL DEFAULT 0,
+ caption LONGTEXT NOT NULL, image_path VARCHAR(1024) NOT NULL,
+ image_function VARCHAR(256) NOT NULL, contains_microscopy INT NOT NULL DEFAULT 0,
+ vlm_summary LONGTEXT NOT NULL, metadata LONGTEXT NOT NULL, sha256 VARCHAR(64) NOT NULL,
+ INDEX assets_paper (paper_id, kind),
+ FOREIGN KEY (paper_id) REFERENCES papers(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+CREATE TABLE IF NOT EXISTS evidence_assets (
+ evidence_id VARCHAR(96) NOT NULL, asset_id VARCHAR(128) NOT NULL,
+ relation_type VARCHAR(32) NOT NULL,
+ PRIMARY KEY (evidence_id, asset_id),
+ INDEX ea_asset (asset_id),
+ FOREIGN KEY (evidence_id) REFERENCES evidence(id) ON DELETE CASCADE,
+ FOREIGN KEY (asset_id) REFERENCES paper_assets(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 """
 
 

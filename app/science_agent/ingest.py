@@ -8,11 +8,27 @@ import shutil
 
 import pymupdf
 
-from .knowledge import build_knowledge
+from .knowledge import build_knowledge, build_mars_mm_knowledge
 from .store import ScienceStore, dumps, utc_now
 from .text import clean_page, index_tokens, split_page
 from .config import PROJECT_ROOT
 from .acquire import source_path
+
+DOMAIN_NAMES_ZH = {
+    "electrochemical_storage": "电化学储能",
+    "catalysis_conversion": "催化与转化",
+    "photovoltaic_optoelectronic": "光伏与光电子",
+    "separation_transport": "分离与传输",
+    "sensing_bioelectronics": "传感与生物电子",
+    "actuation_adaptive": "驱动与自适应",
+    "biomedical_functional_materials": "生物医用功能材料",
+    "energy_harvesting": "能量收集",
+    "thermal_management": "热管理",
+    "tunable_functional_materials": "可调功能材料",
+    "structural_functional_materials": "结构功能材料",
+    "protective_surface_materials": "防护表面材料",
+    "flexible_electronic_materials": "柔性电子材料",
+}
 
 # SECTION — 匹配常见固定章节名（中英文、不区分大小写）
 #能匹配的行示例：2.1 Preparation of SMP-CNT Composite、3.2 Sensing Performance (Strain/Pulse)·
@@ -124,9 +140,86 @@ def parse_pdf(source: Path, settings, title=None, kind="research_paper", source_
     return paper, evidence
 
 
+def extract_pdf_assets(source: Path, paper_id: str, settings, evidence: list[dict]):
+    """Lightweight PyMuPDF image extractor for manually uploaded PDFs."""
+    asset_dir = settings.data_dir / "assets" / paper_id
+    assets, links, seen_hashes = [], [], set()
+    fig_counter = 0
+    try:
+        with pymupdf.open(source) as document:
+            for page_index, page in enumerate(document):
+                page_no = page_index + 1
+                page_ev = [e for e in evidence if e["page"] == page_no and e["role"] != "reference"]
+                for img_info in page.get_images(full=True)[:6]:
+                    xref = img_info[0]
+                    try:
+                        extracted = document.extract_image(xref)
+                    except Exception:
+                        continue
+                    if not extracted:
+                        continue
+                    width, height = extracted.get("width", 0), extracted.get("height", 0)
+                    img_bytes = extracted.get("image", b"")
+                    if width < 140 or height < 140 or len(img_bytes) < 4096:
+                        continue
+                    digest = hashlib.sha256(img_bytes).hexdigest()
+                    if digest in seen_hashes:
+                        continue
+                    seen_hashes.add(digest)
+                    fig_counter += 1
+                    ext = (extracted.get("ext") or "png").lower()
+                    if ext not in {"png", "jpg", "jpeg", "webp"}:
+                        ext = "png"
+                    asset_dir.mkdir(parents=True, exist_ok=True)
+                    filename = f"fig_{fig_counter:02d}_p{page_no:03d}.{ext}"
+                    target = asset_dir / filename
+                    target.write_bytes(img_bytes)
+                    rel_path = f"assets/{paper_id}/{filename}"
+                    label = f"Fig. (p.{page_no} #{fig_counter})"
+                    caption = ""
+                    if page_ev:
+                        if page_ev[0].get("figures"):
+                            label = page_ev[0]["figures"][0]
+                        cap_match = re.search(r"(?:Fig(?:ure)?\.?\s*\d+[a-z]?[^\n]{5,240})", page_ev[0]["content"], re.I)
+                        caption = cap_match.group(0).strip() if cap_match else f"第 {page_no} 页提取图像"
+                    asset_id = f"{paper_id}:FIG_{fig_counter:02d}"
+                    assets.append({
+                        "id": asset_id, "paper_id": paper_id, "kind": "figure", "label": label,
+                        "page": page_no, "caption": caption, "image_path": rel_path,
+                        "image_function": "pdf_embedded_figure", "contains_microscopy": False,
+                        "vlm_summary": "", "metadata": {"width": width, "height": height, "source": "pymupdf"},
+                        "sha256": digest,
+                    })
+                    for ev in page_ev:
+                        rel_type = "explicit_mention" if label in ev.get("figures", []) else "same_page"
+                        links.append((ev["id"], asset_id, rel_type))
+                    if fig_counter >= 16:
+                        break
+                if fig_counter >= 16:
+                    break
+    except Exception:
+        return [], []
+    return assets, links
+
+
 class CorpusImporter:
     def __init__(self, store: ScienceStore):
         self.store = store
+
+    def _insert_assets(self, connection, assets, asset_links):
+        if assets:
+            connection.executemany(
+                "INSERT INTO paper_assets VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                [(a["id"], a["paper_id"], a["kind"], a["label"], a["page"], a["caption"], a["image_path"],
+                  a["image_function"], 1 if a.get("contains_microscopy") else 0, a.get("vlm_summary", ""),
+                  dumps(a.get("metadata", {})), a.get("sha256", "")) for a in assets],
+            )
+        if asset_links:
+            unique_links = list(dict.fromkeys(asset_links))
+            connection.executemany(
+                "INSERT INTO evidence_assets VALUES (?,?,?)",
+                unique_links,
+            )
 
     def import_documents(self, specs: list[dict], refresh=False):
         prepared = []
@@ -138,31 +231,27 @@ class CorpusImporter:
             annotations = spec.get("annotations")
             if annotations is None and self.store.settings.extract_on_import and self.store.settings.generation_available:
                 from .extraction import extract_trajectories
-                #extract_trajectories 的任务是：调用大模型，从一篇新上传的柔性传感论文里自动抽取出
-                # 1 条带精确原文锚点的 MS³ 功能路径（输出格式和 annotations.json 一致，
-                # 直接喂给 build_knowledge 构图）。
                 annotations = extract_trajectories(self.store.settings, paper, evidence)
                 paper["metadata"]["knowledge_extraction"] = "llm_source_aligned_not_expert_reviewed"
             elif annotations:
-                #有标注
                 paper["metadata"]["knowledge_extraction"] = "curated_seed_paths_with_checked_source_anchors"
             else:
-                #无标注,且不使用大模型提取功能路径
                 paper["metadata"]["knowledge_extraction"] = "vocabulary_mentions_only"
-            #把这篇论文的原文切片和路径标注，验证并转换成论文专属的知识图谱三元组 (nodes, edges, paths)，
-            # 直接对应数据库的 nodes、edges、trajectories 三张表。
             graph = build_knowledge(paper, evidence, annotations)
-            prepared.append((source, paper, evidence, graph))
+            assets, asset_links = extract_pdf_assets(source, paper["id"], self.store.settings, evidence)
+            if assets:
+                paper["metadata"]["figure_grounding"] = "pymupdf_extracted_assets"
+            prepared.append((source, paper, evidence, graph, assets, asset_links))
         reports = []
         with self.store.corpus_lock, self.store.lock, self.store.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             count = connection.execute("SELECT count(*) FROM papers").fetchone()[0]
             existing = {row[0] for row in connection.execute("SELECT id FROM papers")}
-            additional = len({paper["id"] for _, paper, _, _ in prepared} - existing)
+            additional = len({paper["id"] for _, paper, _, _, _, _ in prepared} - existing)
             if count + additional > self.store.settings.max_papers:
                 raise ValueError(f"初期语料库最多 {self.store.settings.max_papers} 篇论文")
             changed = False
-            for source, paper, evidence, (nodes, edges, paths) in prepared:
+            for source, paper, evidence, (nodes, edges, paths), assets, asset_links in prepared:
                 paper_id = paper["id"]
                 if paper_id in existing and not refresh:
                     reports.append({"paper_id": paper_id, "source_name": paper["source_name"], "status": "unchanged"})
@@ -184,19 +273,244 @@ class CorpusImporter:
                 connection.executemany("INSERT INTO trajectories VALUES (?,?,?,?,?,?,?,?,?,?,?)", [
                     (p["id"], paper_id, p["schema_name"], p["statement"], p["status"], dumps(p["roles"]), dumps(p["node_ids"]),
                      dumps(p["edge_ids"]), dumps(p["evidence_ids"]), dumps(p["gaps"]), dumps(p["conditions"])) for p in paths])
+                self._insert_assets(connection, assets, asset_links)
                 paper_dir = self.store.settings.data_dir / "papers"
                 paper_dir.mkdir(parents=True, exist_ok=True)
                 destination = paper_dir / (paper_id + ".pdf")
                 if source != destination.resolve():
                     shutil.copyfile(source, destination)
                 reports.append({"paper_id": paper_id, "source_name": paper["source_name"], "status": "imported",
-                                "evidence": len(evidence), "nodes": len(nodes), "edges": len(edges), "trajectories": len(paths),
+                                "evidence": len(evidence), "assets": len(assets), "nodes": len(nodes), "edges": len(edges), "trajectories": len(paths),
                                 "empty_pages": paper["metadata"]["empty_pages"]})
                 existing.add(paper_id)
                 changed = True
             if changed:
                 self.store.rebuild_vectors(connection)
         return {"documents": reports, "stats": self.store.stats()}
+
+    def import_mars_mm(self, dataset_dir: Path, limit: int | None = None, domain_id: str | None = None, refresh: bool = False, replace_existing: bool = False):
+        """Batch-import structured MARS-MM dataset (corpus JSON + figures + benchmark references + PDFs)."""
+        import gzip
+
+        root = Path(dataset_dir).expanduser().resolve()
+        corpus_dir = root / "corpus/mars_data_v1.8"
+        inv_path = corpus_dir / "record_inventory.jsonl"
+        if not inv_path.is_file():
+            raise FileNotFoundError(f"找不到 MARS-MM 索引文件: {inv_path}")
+
+        inventory = []
+        with open(inv_path, "rt", encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    row = json.loads(line)
+                    if domain_id and row.get("domain_id") != domain_id:
+                        continue
+                    inventory.append(row)
+        if limit:
+            inventory = inventory[:limit]
+        if not inventory:
+            raise ValueError("没有匹配的可导入 MARS-MM 论文记录")
+
+        # Load benchmark references (sample-level conditions) if present.
+        refs_by_pid = {}
+        ref_path = root / "benchmark/structured_v0.3/private/references.jsonl.gz"
+        if ref_path.is_file():
+            with gzip.open(ref_path, "rt", encoding="utf-8") as f:
+                for line in f:
+                    if line.strip():
+                        obj = json.loads(line)
+                        pid = obj.get("paper_id")
+                        if pid:
+                            refs_by_pid[pid] = obj.get("records") or []
+
+        prepared = []
+        for inv_row in inventory:
+            pid = inv_row["paper_id"]
+            rec_path = corpus_dir / inv_row["relative_path"]
+            if not rec_path.is_file():
+                continue
+            data_json = json.loads(rec_path.read_text(encoding="utf-8"))
+            paper_info = data_json.get("paper") or {}
+            dom_info = paper_info.get("primary_functional_domain") or {}
+            dom_id = dom_info.get("domain_id") or inv_row.get("domain_id") or "general"
+            dom_zh = dom_info.get("name_zh") or DOMAIN_NAMES_ZH.get(dom_id, dom_id)
+            dom_en = dom_info.get("name_en") or paper_info.get("corpus_domain") or dom_id
+            title = (paper_info.get("title") or pid).strip()
+            short_name = title if len(title) <= 44 else title[:43].rstrip() + "…"
+            pdf_file = root / "sources/pdfs" / f"{pid}.pdf"
+            fig_dir = rec_path.parent / "figures"
+            manifest_path = fig_dir / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
+            inferred_pages = [
+                int(m.group(1))
+                for ref in (manifest.get("references") or [])
+                for asset_rec in (ref.get("assets") or [])
+                if (m := re.search(r"_p(\d{3})_", asset_rec.get("file") or ""))
+            ]
+            page_count = max(inferred_pages) if inferred_pages else 1
+
+            metadata = {
+                "doi": paper_info.get("doi") or inv_row.get("doi") or "",
+                "journal": paper_info.get("journal") or "",
+                "year": paper_info.get("year") or "",
+                "domain_id": dom_id,
+                "domain_name_zh": dom_zh,
+                "domain_name_en": dom_en,
+                "short_name": short_name,
+                "primary_task": paper_info.get("primary_task") or "",
+                "source_dataset": "MARS-MM",
+                "knowledge_extraction": "mars_mm_expert_validated_corpus",
+                "figure_grounding": "mars_mm_linked_assets",
+                "external_pdf_path": str(pdf_file) if pdf_file.is_file() else "",
+                "mars_terms": {k: (v.get("paper_terms") or [])[:8] for k, v in (data_json.get("mars") or {}).items() if isinstance(v, dict)},
+                "note": f"{dom_zh} · {paper_info.get('journal', '')} ({paper_info.get('year', '')})".strip(" ·()"),
+            }
+            checksum = inv_row.get("sha256") or hashlib.sha256(rec_path.read_bytes()).hexdigest()
+            paper = {
+                "id": pid, "sha256": checksum,
+                "source_name": pdf_file.name if pdf_file.is_file() else f"{pid}.json",
+                "title": title, "kind": "research_paper",
+                "page_count": page_count, "metadata": metadata, "imported_at": utc_now(),
+            }
+
+            # Build figure/table assets from image_info + figures/manifest.json
+            assets_by_img_id = {}
+            assets_by_label = {}
+            assets = []
+
+            image_info_by_id = {info.get("image_id"): info for info in (data_json.get("image_info") or []) if info.get("image_id")}
+            for ref in manifest.get("references") or []:
+                img_ids = ref.get("image_ids") or []
+                captions = ref.get("captions") or []
+                caption = captions[0] if captions else (ref.get("source_caption") or "")
+                for asset_idx, asset_rec in enumerate(ref.get("assets") or []):
+                    rel_file = asset_rec.get("file")
+                    if not rel_file:
+                        continue
+                    abs_img = (fig_dir / rel_file).resolve()
+                    if not abs_img.is_file():
+                        continue
+                    primary_img_id = img_ids[0] if img_ids else f"FIG_{ref.get('key', len(assets) + 1)}"
+                    info = image_info_by_id.get(primary_img_id) or {}
+                    label = info.get("figure") or f"Fig. {ref.get('key', len(assets) + 1)}"
+                    if asset_idx > 0:
+                        label = f"{label} ({asset_idx + 1})"
+                    page_match = re.search(r"_p(\d{3})_", rel_file)
+                    page_no = int(page_match.group(1)) if page_match else 1
+                    funcs = info.get("image_function") or []
+                    func_str = ", ".join(str(x) for x in funcs) if isinstance(funcs, list) else str(funcs or "")
+                    aid = f"{pid}:{primary_img_id}" if asset_idx == 0 else f"{pid}:{primary_img_id}_{asset_idx}"
+                    if any(a["id"] == aid for a in assets):
+                        aid = f"{aid}_{len(assets)}"
+                    item = {
+                        "id": aid, "paper_id": pid, "kind": "figure", "label": label, "page": page_no,
+                        "caption": caption or " ".join(info.get("image_caption") or []),
+                        "image_path": str(abs_img),
+                        "image_function": func_str or "scientific_figure",
+                        "contains_microscopy": bool(info.get("contains_microscopy")),
+                        "vlm_summary": "",
+                        "metadata": {
+                            "width": asset_rec.get("width"), "height": asset_rec.get("height"),
+                            "source_image_ids": img_ids, "microscopy_panels": info.get("microscopy_panels") or [],
+                            "extraction_method": asset_rec.get("extraction_method") or "",
+                        },
+                        "sha256": asset_rec.get("sha256") or "",
+                    }
+                    assets.append(item)
+                    for iid in img_ids:
+                        assets_by_img_id.setdefault(iid, []).append(aid)
+                    assets_by_label.setdefault(label.lower(), []).append(aid)
+
+            # Build evidence rows and evidence_assets links from data.json['evidence']
+            evidence = []
+            asset_links = []
+            for ordinal, ev in enumerate(data_json.get("evidence") or [], 1):
+                short_eid = ev.get("id") or f"E{ordinal}"
+                full_eid = f"{pid}:{short_eid}"
+                excerpts = ev.get("article_excerpt") or []
+                content = "\n".join(str(x).strip() for x in excerpts if str(x).strip()) if isinstance(excerpts, list) else str(excerpts).strip()
+                if not content:
+                    continue
+                src_loc = ev.get("source") or {}
+                section = str(src_loc.get("section") or "正文")
+                fig_or_tab = src_loc.get("figure_or_table")
+                ev_type = (ev.get("evidence_type") or "experiment").lower()
+                role = "reference" if ev_type == "reference" else "article"
+                figures_list = [str(fig_or_tab)] if fig_or_tab and re.match(r"fig", str(fig_or_tab), re.I) else []
+                tables_list = [str(fig_or_tab)] if fig_or_tab and re.match(r"tab", str(fig_or_tab), re.I) else []
+
+                linked_aids = []
+                for iid in ev.get("image_refs") or []:
+                    for aid in assets_by_img_id.get(iid, []):
+                        linked_aids.append((full_eid, aid, "image_ref"))
+                if not linked_aids and fig_or_tab:
+                    for aid in assets_by_label.get(str(fig_or_tab).lower(), []):
+                        linked_aids.append((full_eid, aid, "explicit_mention"))
+                asset_links.extend(linked_aids)
+
+                # Infer page from linked figure if available, else 1
+                page_no = 1
+                if linked_aids:
+                    first_aid = linked_aids[0][1]
+                    matched_asset = next((a for a in assets if a["id"] == first_aid), None)
+                    if matched_asset and matched_asset["page"]:
+                        page_no = matched_asset["page"]
+
+                evidence.append({
+                    "id": full_eid, "paper_id": pid, "ordinal": ordinal, "page": page_no,
+                    "section": section, "content": content, "role": role,
+                    "figures": figures_list, "tables": tables_list,
+                })
+
+            if not evidence:
+                continue
+            graph = build_mars_mm_knowledge(paper, evidence, data_json, refs_by_pid.get(pid))
+            prepared.append((paper, evidence, graph, assets, asset_links))
+
+        reports = []
+        with self.store.corpus_lock, self.store.lock, self.store.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if replace_existing:
+                for table in ("evidence_assets", "paper_assets", "evidence_fts", "vectors", "edges", "nodes", "trajectories", "evidence", "papers"):
+                    connection.execute(f"DELETE FROM {table}")
+            count = connection.execute("SELECT count(*) FROM papers").fetchone()[0]
+            existing = {row[0] for row in connection.execute("SELECT id FROM papers")}
+            additional = len({paper["id"] for paper, _, _, _, _ in prepared} - existing)
+            if count + additional > self.store.settings.max_papers:
+                raise ValueError(f"当前语料上限为 {self.store.settings.max_papers} 篇，请调大 SCIENCE_MAX_PAPERS 后重试")
+            changed = False
+            for paper, evidence, (nodes, edges, paths), assets, asset_links in prepared:
+                paper_id = paper["id"]
+                if paper_id in existing and not refresh:
+                    reports.append({"paper_id": paper_id, "status": "unchanged"})
+                    continue
+                if paper_id in existing:
+                    connection.execute("DELETE FROM evidence_fts WHERE paper_id=?", (paper_id,))
+                    connection.execute("DELETE FROM papers WHERE id=?", (paper_id,))
+                connection.execute("INSERT INTO papers VALUES (?,?,?,?,?,?,?,?)", (
+                    paper_id, paper["source_name"], paper["title"], paper["kind"], paper["sha256"], paper["page_count"],
+                    dumps(paper["metadata"]), paper["imported_at"]))
+                connection.executemany("INSERT INTO evidence VALUES (?,?,?,?,?,?,?,?,?)", [(
+                    e["id"], paper_id, e["ordinal"], e["page"], e["section"], e["content"], e["role"], dumps(e["figures"]), dumps(e["tables"])) for e in evidence])
+                connection.executemany("INSERT INTO evidence_fts VALUES (?,?,?)", [
+                    (e["id"], paper_id, " ".join(index_tokens(e["content"]))) for e in evidence])
+                connection.executemany("INSERT INTO nodes VALUES (?,?,?,?,?,?)", [
+                    (n["id"], paper_id, n["label"], n["node_type"], n["concept_key"], dumps(n["properties"])) for n in nodes])
+                connection.executemany("INSERT INTO edges VALUES (?,?,?,?,?,?,?,?)", [
+                    (e["id"], paper_id, e["source"], e["target"], e["relation"], dumps(e["evidence_ids"]), e["status"], dumps(e["properties"])) for e in edges])
+                connection.executemany("INSERT INTO trajectories VALUES (?,?,?,?,?,?,?,?,?,?,?)", [
+                    (p["id"], paper_id, p["schema_name"], p["statement"], p["status"], dumps(p["roles"]), dumps(p["node_ids"]),
+                     dumps(p["edge_ids"]), dumps(p["evidence_ids"]), dumps(p["gaps"]), dumps(p["conditions"])) for p in paths])
+                self._insert_assets(connection, assets, asset_links)
+                reports.append({"paper_id": paper_id, "status": "imported", "evidence": len(evidence),
+                                "assets": len(assets), "trajectories": len(paths), "domain_id": paper["metadata"]["domain_id"]})
+                existing.add(paper_id)
+                changed = True
+            if changed:
+                self.store.rebuild_vectors(connection)
+        return {"imported": sum(1 for r in reports if r["status"] == "imported"),
+                "unchanged": sum(1 for r in reports if r["status"] == "unchanged"),
+                "stats": self.store.stats()}
 #manifest实际上指的是corpus.json文件
     #它读取 corpus.json 和配套的 annotations.json，把每篇文档转换成带 path、kind、metadata、annotations 的 spec 列表，
     # 再交给 import_documents 完成真正的解析与入库。

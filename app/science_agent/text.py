@@ -56,6 +56,19 @@ CONCEPTS = [
     ("piezoelectric_sensor", "压电传感 / Piezoelectric sensing", "Sensor", ["piezoelectric", "压电"]),
     ("sweat", "汗液通透性 / Sweat permeability", "Constraint", ["sweat", "breathable", "汗液", "透气"]),
     ("human_motion", "人体运动 / Human motion", "System", ["human motion", "human activity", "finger", "wrist", "joint", "手指", "关节", "人体运动"]),
+    # MARS-MM 13-domain functional materials concepts & multimodal characterization terms
+    ("mars_mm", "MARS-MM", "Framework", ["mars-mm", "mars_mm", "observation ledger", "condition-compatibility"]),
+    ("architecture", "微观架构 / Architecture", "Architecture", ["architecture", "microstructure", "morphology", "nanofiber", "nanosheet", "core-shell", "porous", "hierarchical", "微观结构", "形貌", "架构", "多孔", "核壳"]),
+    ("battery", "电化学储能 / Battery & Storage", "System", ["lithium-ion", "lib", "sodium-ion", "zinc-ion", "supercapacitor", "battery", "anode", "cathode", "electrolyte", "锂离子电池", "钠离子电池", "超级电容器", "储能", "电池", "正极", "负极", "电解液"]),
+    ("catalysis", "催化转化 / Catalysis", "System", ["catalyst", "catalysis", "electrocatalyst", "photocatalyst", "her", "oer", "orr", "co2rr", "overpotential", "催化", "催化剂", "电催化", "光催化", "析氢", "析氧", "过电位"]),
+    ("photovoltaic", "光伏光电 / Photovoltaics", "System", ["solar cell", "dssc", "perovskite", "photovoltaic", "pce", "ipce", "photodetector", "optoelectronic", "太阳能电池", "钙钛矿", "光伏", "光电", "光电转换效率"]),
+    ("membrane", "分离传输 / Separation & Membrane", "System", ["membrane", "filtration", "adsorption", "desalination", "permeability", "selectivity", "separation", "膜分离", "吸附", "过滤", "渗透率", "选择性"]),
+    ("actuation", "驱动自适应 / Actuation", "System", ["actuator", "actuation", "soft robot", "shape memory", "artificial muscle", "驱动器", "形状记忆", "软体机器人", "人工肌肉"]),
+    ("biomedical", "生物医用 / Biomedical", "System", ["biomedical", "drug delivery", "tissue engineering", "antibacterial", "biocompatib", "wound healing", "scaffold", "生物医用", "药物递送", "组织工程", "抗菌", "生物相容"]),
+    ("energy_harvesting", "能量收集 / Energy Harvesting", "System", ["teng", "peng", "nanogenerator", "energy harvesting", "thermoelectric", "纳米发电机", "能量收集", "热电"]),
+    ("protective", "防护表面 / Protective Coating", "System", ["anticorrosion", "anti-corrosion", "superhydrophobic", "coating", "flame retardant", "wear resistance", "防腐", "超疏水", "防护涂层", "阻燃"]),
+    ("sem_microscopy", "显微表征 / SEM & TEM", "Method", ["sem", "tem", "afm", "xrd", "xps", "raman", "ftir", "eis", "microscopy", "micrograph", "电镜", "扫描电镜", "透射电镜", "微观形貌", "表征"]),
+    ("response_curve", "响应曲线 / Response Curve", "Response", ["curve", "plot", "spectrum", "spectra", "cyclic voltammetry", "j-v", "i-v", "nyquist", "stress-strain", "曲线", "光谱", "循环伏安", "极化曲线", "阻抗谱"]),
 ]
 #STOP_WORDS 是英文停用词集合（set[str]），用来在分词时把“到处都出现、但没有信息量”的高频词直接过滤掉。
 STOP_WORDS = set("a an and are as at be been being by can could did do does for from had has have how i if in into is it its may more most not of on one only or our per so than that the their these they this those through to under use used using was we were what when where which while who why will with without would you your paper papers study studies scientific system systems method methods answer question new results based also between".split())
@@ -74,7 +87,10 @@ def contains_alias(text: str, alias: str) -> bool:
         return re.search(r"(?<![a-z0-9_])" + re.escape(needle) + r"(?![a-z0-9_])", haystack) is not None
     return needle in haystack
 
-
+#matching_concepts 是一张手工维护的双语领域词典（CONCEPTS）的查询器：
+# 把中文提问、英文缩写、英文全称都通过 contains_alias 归一化后做匹配，
+# 最终统一映射到一个个标准概念 key（如 cnt、strain_sensor），供下游做概念重叠计算、身份约束判断等。它不做任何排序或打分，
+# 只负责"这段文本提到了哪些已知概念"。
 def matching_concepts(text: str):
     return [item for item in CONCEPTS if any(contains_alias(text, alias) for alias in item[3])]
 

@@ -62,6 +62,21 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE VIRTUAL TABLE IF NOT EXISTS evidence_fts USING fts5(
     evidence_id UNINDEXED, paper_id UNINDEXED, terms, tokenize='unicode61'
 );
+CREATE TABLE IF NOT EXISTS paper_assets (
+    id TEXT PRIMARY KEY, paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL, label TEXT NOT NULL, page INTEGER NOT NULL DEFAULT 0,
+    caption TEXT NOT NULL, image_path TEXT NOT NULL,
+    image_function TEXT NOT NULL, contains_microscopy INTEGER NOT NULL DEFAULT 0,
+    vlm_summary TEXT NOT NULL, metadata TEXT NOT NULL, sha256 TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS assets_paper ON paper_assets(paper_id, kind);
+CREATE TABLE IF NOT EXISTS evidence_assets (
+    evidence_id TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL REFERENCES paper_assets(id) ON DELETE CASCADE,
+    relation_type TEXT NOT NULL,
+    PRIMARY KEY (evidence_id, asset_id)
+);
+CREATE INDEX IF NOT EXISTS ea_asset ON evidence_assets(asset_id);
 """
 
 
@@ -71,6 +86,7 @@ class ScienceStore:
         self.lock = threading.RLock()
         self.corpus_lock = threading.Lock()
         self.embeddings = EmbeddingIndex(settings)
+        self._vector_cache = None
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         with self.connect() as connection:
             if settings.storage_backend == "mysql":
@@ -104,8 +120,10 @@ class ScienceStore:
             return None
         value = dict(row)
         for key in ("metadata", "paper_metadata", "properties", "figures", "tables", "evidence_ids", "roles", "node_ids", "edge_ids", "gaps", "conditions"):
-            if key in value:
+            if key in value and isinstance(value[key], str):
                 value[key] = json.loads(value[key])
+        if "contains_microscopy" in value:
+            value["contains_microscopy"] = bool(value["contains_microscopy"])
         return value
 
     def stats(self):
@@ -113,20 +131,121 @@ class ScienceStore:
             result = {name: connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for name, table in [
                 ("papers", "papers"), ("evidence", "evidence"), ("vectors", "vectors"),
                 ("nodes", "nodes"), ("edges", "edges"), ("trajectories", "trajectories"),
+                ("assets", "paper_assets"),
             ]}
+            domain_counts = {}
+            for row in connection.execute("SELECT metadata FROM papers"):
+                meta_obj = json.loads(row[0]) if row[0] else {}
+                dom_id = meta_obj.get("domain_id") or "general"
+                dom_name = meta_obj.get("domain_name_zh") or meta_obj.get("domain_name") or dom_id
+                entry = domain_counts.setdefault(dom_id, {"domain_id": dom_id, "name": dom_name, "count": 0})
+                entry["count"] += 1
+            domains = sorted(domain_counts.values(), key=lambda item: (-item["count"], item["domain_id"]))
             row = connection.execute("SELECT meta_value FROM index_meta WHERE meta_key='embedding'").fetchone()
             meta = json.loads(row[0]) if row else {}
             result.update({"embedding_backend": meta.get("backend", self.settings.embedding_backend),
                            "vector_dimension": meta.get("dimension", 0), "generation_available": self.settings.generation_available,
+                           "vlm_available": self.settings.vlm_available,
+                           "vlm_model": self.settings.vlm_model or ("auto(server Qwen)" if self.settings.vlm_available else ""),
+                           "schema_primary": "MARS",
+                           "max_papers": self.settings.max_papers,
+                           "domains": domains,
                            "tool_budget": self.settings.tool_budget, "storage_backend": self.settings.storage_backend,
-                           "storage": "MySQL / vector BLOB + fulltext / property graph" if self.settings.storage_backend == "mysql" else "SQLite / exact cosine + FTS5 / property graph"})
+                           "storage": "MySQL / vector BLOB + fulltext / MARS graph + assets" if self.settings.storage_backend == "mysql" else "SQLite / exact cosine + FTS5 / MARS graph + assets"})
             return result
 
-    def list_papers(self):
+    def list_papers(self, domain_id=None):
         with self.lock, self.connect() as connection:
-            return [self.unpack(row) for row in connection.execute(
-                "SELECT p.*, (SELECT count(*) FROM evidence e WHERE e.paper_id=p.id) AS evidence_count "
+            items = [self.unpack(row) for row in connection.execute(
+                "SELECT p.*, "
+                "(SELECT count(*) FROM evidence e WHERE e.paper_id=p.id) AS evidence_count, "
+                "(SELECT count(*) FROM paper_assets a WHERE a.paper_id=p.id) AS asset_count, "
+                "(SELECT count(*) FROM trajectories t WHERE t.paper_id=p.id) AS trajectory_count "
                 "FROM papers p ORDER BY imported_at, id")]
+            if domain_id:
+                items = [item for item in items if (item.get("metadata", {}).get("domain_id") or "general") == domain_id]
+            return items
+
+    def list_assets(self, paper_id=None, kind=None, limit=200):
+        with self.lock, self.connect() as connection:
+            clauses, params = [], []
+            if paper_id:
+                clauses.append("paper_id=?")
+                params.append(paper_id)
+            if kind:
+                clauses.append("kind=?")
+                params.append(kind)
+            where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+            rows = connection.execute(
+                "SELECT * FROM paper_assets" + where + " ORDER BY paper_id, page, id LIMIT ?",
+                [*params, limit],
+            ).fetchall()
+            return [self.unpack(row) for row in rows]
+
+    def get_assets(self, asset_ids: list[str]):
+        if not asset_ids:
+            return []
+        with self.lock, self.connect() as connection:
+            rows = connection.execute(
+                "SELECT a.*, p.title AS paper_title, p.metadata AS paper_metadata "
+                "FROM paper_assets a JOIN papers p ON p.id=a.paper_id "
+                f"WHERE a.id IN ({','.join('?' for _ in asset_ids)})",
+                asset_ids,
+            ).fetchall()
+            found = {row["id"]: self.unpack(row) for row in rows}
+            return [found[aid] for aid in asset_ids if aid in found]
+
+    def get_assets_for_evidence(self, evidence_ids: list[str]):
+        if not evidence_ids:
+            return {}, []
+        with self.lock, self.connect() as connection:
+            rows = connection.execute(
+                "SELECT ea.evidence_id, ea.relation_type, a.*, p.title AS paper_title, p.metadata AS paper_metadata "
+                "FROM evidence_assets ea "
+                "JOIN paper_assets a ON a.id=ea.asset_id "
+                "JOIN papers p ON p.id=a.paper_id "
+                f"WHERE ea.evidence_id IN ({','.join('?' for _ in evidence_ids)}) "
+                "ORDER BY a.paper_id, a.page, a.id",
+                evidence_ids,
+            ).fetchall()
+            by_evidence = {}
+            unique = {}
+            for row in rows:
+                item = self.unpack(row)
+                eid = item.pop("evidence_id")
+                by_evidence.setdefault(eid, []).append(item)
+                unique[item["id"]] = item
+            return by_evidence, list(unique.values())
+
+    def search_assets(self, query, paper_ids=None, limit=8):
+        terms = query_terms(query)
+        if not terms:
+            return []
+        with self.lock, self.connect() as connection:
+            params, restriction = [], ""
+            if paper_ids:
+                restriction = f" WHERE a.paper_id IN ({','.join('?' for _ in paper_ids)})"
+                params.extend(paper_ids)
+            rows = connection.execute(
+                "SELECT a.*, p.title AS paper_title, p.metadata AS paper_metadata "
+                "FROM paper_assets a JOIN papers p ON p.id=a.paper_id" + restriction,
+                params,
+            ).fetchall()
+        term_set = set(terms)
+        scored = []
+        for row in rows:
+            item = self.unpack(row)
+            haystack = f"{item['label']} {item['caption']} {item['image_function']} {item.get('vlm_summary', '')} {item.get('paper_title', '')}".lower()
+            hits = sum(1 for t in term_set if not t.startswith("concept_") and t in haystack)
+            if hits:
+                bonus = 1.5 if item.get("contains_microscopy") and any(w in haystack for w in ("sem", "tem", "microscop", "morpholog")) else 0.0
+                scored.append((hits + bonus, item))
+        scored.sort(key=lambda pair: (-pair[0], pair[1]["id"]))
+        return [item for _, item in scored[:limit]]
+
+    def update_asset_vlm_summary(self, asset_id: str, summary: str):
+        with self.lock, self.connect() as connection:
+            connection.execute("UPDATE paper_assets SET vlm_summary=? WHERE id=?", (summary, asset_id))
 
     def get_paper(self, paper_id):
         with self.lock, self.connect() as connection:
@@ -186,6 +305,27 @@ class ScienceStore:
                 connection.execute("INSERT INTO index_meta VALUES (?,?) ON DUPLICATE KEY UPDATE meta_value=VALUES(meta_value)", (key, value))
             else:
                 connection.execute("INSERT OR REPLACE INTO index_meta VALUES (?,?)", (key, value))
+        self._vector_cache = None
+
+    def _load_vector_cache(self, connection):
+        rev_row = connection.execute("SELECT meta_value FROM index_meta WHERE meta_key='revision'").fetchone()
+        revision = rev_row[0] if rev_row else "initial"
+        if self._vector_cache and self._vector_cache["revision"] == revision:
+            return self._vector_cache
+        rows = connection.execute(
+            "SELECT v.evidence_id, e.paper_id, v.vector FROM vectors v JOIN evidence e ON e.id=v.evidence_id "
+            "WHERE e.role != 'reference' ORDER BY v.evidence_id").fetchall()
+        if not rows:
+            cache = {"revision": revision, "ids": [], "paper_ids": [], "matrix": np.empty((0, 0), dtype=np.float32)}
+        else:
+            cache = {
+                "revision": revision,
+                "ids": [row["evidence_id"] for row in rows],
+                "paper_ids": [row["paper_id"] for row in rows],
+                "matrix": np.vstack([np.frombuffer(row["vector"], dtype="<f4") for row in rows]),
+            }
+        self._vector_cache = cache
+        return cache
 
     def vector_search(self, query, paper_ids=None, limit=16):
         with self.lock, self.connect() as connection:
@@ -195,22 +335,25 @@ class ScienceStore:
             vector = self.embeddings.query(query, meta)
             if not np.any(vector):
                 return []
-            params = []
-            restriction = ""
-            if paper_ids:
-                restriction = f" AND e.paper_id IN ({','.join('?' for _ in paper_ids)})"
-                params.extend(paper_ids)
-            rows = connection.execute(
-                "SELECT v.evidence_id, v.vector FROM vectors v JOIN evidence e ON e.id=v.evidence_id "
-                "WHERE e.role != 'reference'" + restriction, params).fetchall()
-            if not rows:
+            cache = self._load_vector_cache(connection)
+            if not cache["ids"]:
                 return []
-            matrix = np.vstack([np.frombuffer(row["vector"], dtype="<f4") for row in rows])
+            matrix = cache["matrix"]
             if matrix.shape[1] != len(vector):
                 raise ValueError("向量维度不匹配，请运行 reindex")
+            if paper_ids:
+                allowed = set(paper_ids)
+                indices = [i for i, pid in enumerate(cache["paper_ids"]) if pid in allowed]
+                if not indices:
+                    return []
+                sub_matrix = matrix[indices]
+                scores = sub_matrix @ vector
+                threshold = 0.055 if meta["backend"] == "tfidf" else 0.30
+                return [{"id": cache["ids"][indices[i]], "score": float(scores[i]), "channel": "vector"}
+                        for i in np.argsort(-scores)[:limit] if scores[i] >= threshold]
             scores = matrix @ vector
             threshold = 0.055 if meta["backend"] == "tfidf" else 0.30
-            return [{"id": rows[i]["evidence_id"], "score": float(scores[i]), "channel": "vector"}
+            return [{"id": cache["ids"][i], "score": float(scores[i]), "channel": "vector"}
                     for i in np.argsort(-scores)[:limit] if scores[i] >= threshold]
 
     def lexical_search(self, query, paper_ids=None, limit=16):
@@ -246,20 +389,44 @@ class ScienceStore:
                 + restriction + " ORDER BY rank LIMIT ?", params).fetchall()
             return [{"id": row[0], "score": -float(row[1]), "channel": "lexical"} for row in rows]
 
-    def graph(self, paper_ids=None, limit=140):
+    def graph(self, paper_ids=None, limit=140, trajectory_limit=80):
         with self.lock, self.connect() as connection:
             restriction, params = "", []
             if paper_ids:
                 restriction = f" WHERE paper_id IN ({','.join('?' for _ in paper_ids)})"
                 params = list(paper_ids)
-            nodes = [self.unpack(row) for row in connection.execute(
-                "SELECT * FROM nodes" + restriction + " ORDER BY node_type='Paper' DESC, paper_id, id LIMIT ?", [*params, limit])]
-            identifiers = {node["id"] for node in nodes}
+            total_paths = connection.execute("SELECT count(*) FROM trajectories" + restriction, params).fetchone()[0]
+            if trajectory_limit:
+                paths = [self.unpack(row) for row in connection.execute(
+                    "SELECT * FROM trajectories" + restriction + " ORDER BY id LIMIT ?", [*params, trajectory_limit])]
+            else:
+                paths = [self.unpack(row) for row in connection.execute(
+                    "SELECT * FROM trajectories" + restriction + " ORDER BY id", params)]
+            path_node_ids = list(dict.fromkeys(nid for path in paths for nid in path["node_ids"]))
+            nodes_by_id = {}
+            if path_node_ids:
+                for start in range(0, len(path_node_ids), 200):
+                    chunk = path_node_ids[start:start + 200]
+                    for row in connection.execute(f"SELECT * FROM nodes WHERE id IN ({','.join('?' for _ in chunk)})", chunk):
+                        unpacked = self.unpack(row)
+                        nodes_by_id[unpacked["id"]] = unpacked
+            remaining = max(0, limit - len(nodes_by_id))
+            if remaining or not nodes_by_id:
+                for row in connection.execute(
+                    "SELECT * FROM nodes" + restriction + " ORDER BY node_type='Paper' DESC, paper_id, id LIMIT ?",
+                    [*params, max(limit, remaining)],
+                ):
+                    unpacked = self.unpack(row)
+                    if unpacked["id"] not in nodes_by_id and len(nodes_by_id) < max(limit, len(path_node_ids)):
+                        nodes_by_id[unpacked["id"]] = unpacked
+            nodes = list(nodes_by_id.values())
+            identifiers = set(nodes_by_id)
             edges = [self.unpack(row) for row in connection.execute("SELECT * FROM edges" + restriction + " ORDER BY id", params)
                      if row["source"] in identifiers and row["target"] in identifiers]
-            paths = [self.unpack(row) for row in connection.execute("SELECT * FROM trajectories" + restriction + " ORDER BY id", params)]
             total = connection.execute("SELECT count(*) FROM nodes" + restriction, params).fetchone()[0]
-            return {"nodes": nodes, "edges": edges, "trajectories": paths, "truncated": total > len(nodes), "total_nodes": total}
+            return {"nodes": nodes, "edges": edges, "trajectories": paths,
+                    "truncated": total > len(nodes) or total_paths > len(paths),
+                    "total_nodes": total, "total_trajectories": total_paths}
 
     def record_run(self, result):
         with self.lock, self.connect() as connection:

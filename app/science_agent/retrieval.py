@@ -238,7 +238,9 @@ class EvidenceWorkspace:
             self.calls[-1]["result_count"] = len(result["paths"])
             return result
         return self._call("trace_paths", {"paper_ids": sorted(paper_ids), "cross_paper": cross_paper}, action)
-
+    #inspect_evidence 在校验数量（最多 12 条）与“必须已暴露”权限后，
+    # 从数据库拉取指定证据的完整原文及其直接关联（或同论文兜底最多 4 张）图片资产，
+    # 登记进 opened / opened_assets 使其成为后续可引用的正式证据。
     def inspect_evidence(self, identifiers):
         #identifiers 就是准备打开阅读完整原文的“证据 ID 列表”（list[str]，即 evidence_ids，对应数据库 evidence 表的主键 id）。
         def action():
@@ -252,6 +254,7 @@ class EvidenceWorkspace:
                 raise ValueError("证据记录不存在")
             #按证据 ID 分组的图片字典，格式是 evidence_id -> [该条证据关联的图片列表]。
             #linked_assets（list[dict]）：所有关联图片去重后的扁平列表（因为多条正文证据可能同时引用同一张图）。
+            #直接读数据库拉取关联图片，避免重复查询
             by_ev, linked_assets = self.retriever.store.get_assets_for_evidence(identifiers)
             for asset in linked_assets:
                 self.exposed_asset_ids.add(asset["id"])

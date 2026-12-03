@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import xml.etree.ElementTree as ET
 
 import pymupdf
 
@@ -36,6 +37,97 @@ SECTION = re.compile(r"^(?:\d+(?:\.\d+)*[. ]+)?(abstract|introduction|results(?:
 # NUMBERED_SECTION — 匹配带编号的自定义英文小节标题（区分大小写）
 #能匹配的行示例：2.1 Preparation of SMP-CNT Composite、3.2 Sensing Performance (Strain/Pulse)
 NUMBERED_SECTION = re.compile(r"^\d{1,2}(?:\.\d{1,2})*\.?\s+[A-Z][A-Za-z0-9 –—,:/()\-]{6,90}$")
+TABLE_MENTION_RE = re.compile(r"\btab(?:le|\.)?\s*(\d+)\b", re.IGNORECASE)
+
+
+def _strip_xml_ns(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def _clean_xml_text(text: str) -> str:
+    if not text:
+        return ""
+    return re.sub(r"\s+", " ", text.replace("\xa0", " ").replace("\u2009", " ")).strip()
+
+
+def extract_xml_tables(xml_path: Path, max_rows: int = 20, max_cols: int = 10) -> list[dict]:
+    """Extract lossless structured <table-wrap> tables from MARS-MM XML sources."""
+    if not xml_path.is_file():
+        return []
+    try:
+        root = ET.fromstring(xml_path.read_text(encoding="utf-8", errors="ignore"))
+    except Exception:
+        return []
+
+    tables = []
+    for el in root.iter():
+        if _strip_xml_ns(el.tag) != "table-wrap":
+            continue
+        label = ""
+        caption = ""
+        header_rows: list[list[str]] = []
+        body_rows: list[list[str]] = []
+        for child in el:
+            cname = _strip_xml_ns(child.tag)
+            if cname == "label":
+                label = _clean_xml_text("".join(child.itertext()))
+            elif cname == "caption":
+                caption = _clean_xml_text("".join(child.itertext()))
+        for sub in el.iter():
+            sname = _strip_xml_ns(sub.tag)
+            if sname == "thead":
+                for tr in sub:
+                    if _strip_xml_ns(tr.tag) == "tr":
+                        cells = [_clean_xml_text("".join(c.itertext())) for c in tr]
+                        if any(cells):
+                            header_rows.append(cells)
+            elif sname == "tbody":
+                for tr in sub:
+                    if _strip_xml_ns(tr.tag) == "tr":
+                        cells = [_clean_xml_text("".join(c.itertext())) for c in tr]
+                        if any(cells):
+                            body_rows.append(cells)
+        if not header_rows and not body_rows:
+            all_rows = []
+            for sub in el.iter():
+                if _strip_xml_ns(sub.tag) == "tr":
+                    cells = [_clean_xml_text("".join(c.itertext())) for c in sub]
+                    if any(cells):
+                        all_rows.append(cells)
+            if len(all_rows) >= 2:
+                header_rows = [all_rows[0]]
+                body_rows = all_rows[1:]
+        if not header_rows or not body_rows:
+            continue
+        headers = header_rows[-1][:max_cols]
+        ncols = len(headers)
+        if ncols < 2:
+            continue
+        norm_rows = []
+        for row in body_rows[:max_rows]:
+            if len(row) >= ncols:
+                norm_rows.append(row[:ncols])
+            else:
+                norm_rows.append(row + [""] * (ncols - len(row)))
+        if not norm_rows:
+            continue
+        tbl_label = label or f"Table {len(tables) + 1}"
+        md_lines = [
+            "| " + " | ".join((h or "-").replace("|", "/") for h in headers) + " |",
+            "| " + " | ".join(["---"] * ncols) + " |",
+        ]
+        for row in norm_rows[:12]:
+            md_lines.append("| " + " | ".join((c or "-").replace("|", "/") for c in row) + " |")
+        markdown = "\n".join(md_lines)
+        tables.append({
+            "label": tbl_label,
+            "caption": caption[:600],
+            "headers": headers,
+            "rows": norm_rows,
+            "table_markdown": markdown,
+            "sha256": hashlib.sha256(f"{tbl_label}\n{caption}\n{markdown}".encode("utf-8")).hexdigest(),
+        })
+    return tables
 
 
 def page_text(page, line_numbered=False):
@@ -421,6 +513,33 @@ class CorpusImporter:
                         assets_by_img_id.setdefault(iid, []).append(aid)
                     assets_by_label.setdefault(label.lower(), []).append(aid)
 
+            # Extract lossless XML <table-wrap> structured tables when sources/xml/{pid}.xml exists
+            xml_tables = extract_xml_tables(root / "sources/xml" / f"{pid}.xml")
+            metadata["xml_table_count"] = len(xml_tables)
+            for t_idx, tbl in enumerate(xml_tables, 1):
+                aid = f"{pid}:TBL_{t_idx}"
+                t_label = tbl["label"]
+                assets.append({
+                    "id": aid, "paper_id": pid, "kind": "table", "label": t_label, "page": 1,
+                    "caption": tbl["caption"] or t_label,
+                    "image_path": "",
+                    "image_function": "xml_structured_table",
+                    "contains_microscopy": False,
+                    "vlm_summary": "",
+                    "metadata": {
+                        "headers": tbl["headers"],
+                        "rows": tbl["rows"],
+                        "table_markdown": tbl["table_markdown"],
+                        "extraction_method": "xml_table_wrap",
+                    },
+                    "sha256": tbl["sha256"],
+                })
+                assets_by_label.setdefault(t_label.lower(), []).append(aid)
+                tm = TABLE_MENTION_RE.search(t_label)
+                if tm:
+                    assets_by_label.setdefault(f"table {tm.group(1)}", []).append(aid)
+                    assets_by_label.setdefault(f"tab. {tm.group(1)}", []).append(aid)
+
             # Build evidence rows and evidence_assets links from data.json['evidence']
             evidence = []
             asset_links = []
@@ -440,12 +559,25 @@ class CorpusImporter:
                 tables_list = [str(fig_or_tab)] if fig_or_tab and re.match(r"tab", str(fig_or_tab), re.I) else []
 
                 linked_aids = []
+                linked_set = set()
                 for iid in ev.get("image_refs") or []:
                     for aid in assets_by_img_id.get(iid, []):
-                        linked_aids.append((full_eid, aid, "image_ref"))
+                        if aid not in linked_set:
+                            linked_set.add(aid)
+                            linked_aids.append((full_eid, aid, "image_ref"))
                 if not linked_aids and fig_or_tab:
                     for aid in assets_by_label.get(str(fig_or_tab).lower(), []):
-                        linked_aids.append((full_eid, aid, "explicit_mention"))
+                        if aid not in linked_set:
+                            linked_set.add(aid)
+                            linked_aids.append((full_eid, aid, "explicit_mention"))
+                for tm in TABLE_MENTION_RE.finditer(f"{fig_or_tab or ''} {content}"):
+                    tkey = f"table {tm.group(1)}"
+                    if f"Table {tm.group(1)}" not in tables_list:
+                        tables_list.append(f"Table {tm.group(1)}")
+                    for aid in assets_by_label.get(tkey, []):
+                        if aid not in linked_set:
+                            linked_set.add(aid)
+                            linked_aids.append((full_eid, aid, "table_mention"))
                 asset_links.extend(linked_aids)
 
                 # Infer page from linked figure if available, else 1

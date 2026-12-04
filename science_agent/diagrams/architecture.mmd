@@ -1,0 +1,53 @@
+flowchart TB
+    WEB["论文工作台<br/>论文问答 · 知识图谱 · 论文库"]
+    API["FastAPI · api.py · 8010<br/>上传 / 查询 / JSON / SSE / PDF 来源"]
+    WEB --> API
+
+    subgraph IMPORT["论文导入与知识构建"]
+        PDF["10 篇公开研究论文<br/>acquire.py / 后续 PDF 上传"]
+        PARSE["CorpusImporter · ingest.py<br/>校验去重 → 按页解析 → 原文证据编号"]
+        INDEX["向量与全文索引<br/>embeddings.py / text.py<br/>默认 TF-IDF，可选本地 BGE-M3"]
+        KG["功能知识图谱 · knowledge.py<br/>MS3 / MARS 角色与定向路径<br/>原文锚点 · 实验条件 · 缺失关系"]
+        ANNO["首批路径标注 · annotations.json<br/>新论文可选模型抽取 · extraction.py"]
+        FILES["本地原始 PDF 与下载报告<br/>output/science_agent/research/"]
+        PDF --> PARSE
+        PARSE --> INDEX
+        PARSE --> KG
+        ANNO --> KG
+        PARSE --> FILES
+    end
+
+    subgraph QUERY["在线问答 · LangGraph"]
+        AGENT["ScientificAgent · agent.py<br/>论文范围 → 工具编排 → 覆盖检查<br/>不足时最多一次定向补充检索"]
+        TOOLS["证据工作区 · EvidenceWorkspace<br/>search_ms3 / trace_paths / inspect_evidence<br/>最多 6 次调用，只引用已打开原文"]
+        RETRIEVE["混合检索 · ScientificRetriever<br/>向量 + 全文 + 图谱 → 加权 RRF<br/>主题覆盖排序与论文多样性调整"]
+        GEN["生成与审计 · generation.py / agent.py<br/>LLM 综合 / 不可用时返回原文摘录<br/>证据编号、原文对齐及语料版本校验"]
+        RESULT["工作台输出<br/>回答 · 引用与页码 · 证据边界 · 工具轨迹"]
+        AGENT --> TOOLS
+        TOOLS -->|"检索与路径追踪"| RETRIEVE
+        TOOLS -->|"已打开证据"| GEN
+        GEN --> RESULT
+    end
+
+    MYSQL[("统一存储 · MySQL 8.0<br/>ScienceStore · store.py / mysql_backend.py<br/>127.0.0.1:3307 / science_agent<br/>元数据与证据 · 向量 BLOB · FULLTEXT<br/>属性图与功能路径 · 问答审计记录")]
+    REFS["三篇论文仅作为设计依据<br/>PathAnchor：有界工具与证据访问<br/>MS3 / MARS：功能角色与来源约束"]
+
+    API -->|"上传任务"| PARSE
+    API -->|"研究问题"| AGENT
+    PARSE -->|"论文与原文证据"| MYSQL
+    INDEX -->|"事务内写入"| MYSQL
+    KG -->|"事务内写入"| MYSQL
+    RETRIEVE <-->|"读取证据、索引与图谱"| MYSQL
+    REFS -. "设计指导" .-> AGENT
+    REFS -. "设计指导" .-> KG
+
+    classDef entry fill:#eef3ff,stroke:#8198d4,color:#23345c;
+    classDef ingest fill:#f0f8f4,stroke:#74a68c,color:#244b37;
+    classDef agent fill:#f2effc,stroke:#a28ac8,color:#493365;
+    classDef storage fill:#fff6e8,stroke:#d8a75d,color:#705021;
+    classDef reference fill:#f5f6f8,stroke:#a8afbc,color:#485260,stroke-dasharray:5 4;
+    class WEB,API entry;
+    class PDF,PARSE,INDEX,KG,ANNO,FILES ingest;
+    class AGENT,TOOLS,RETRIEVE,GEN,RESULT agent;
+    class MYSQL storage;
+    class REFS reference;

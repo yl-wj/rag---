@@ -1,0 +1,52 @@
+### Model (Single RTX 3090 24GB - 4-bit QLoRA, verified ~18-20GB VRAM)
+model_name_or_path: /data/models/Qwen/Qwen3.5-9B/c202236235762e1c871ad0ccb60c8ee5ba337b9a
+quantization_bit: 4
+quantization_method: bnb
+image_max_pixels: 401408
+image_min_pixels: 3136
+trust_remote_code: true
+
+### Method
+stage: sft
+do_train: true
+finetuning_type: lora
+lora_rank: 16
+lora_alpha: 32
+lora_dropout: 0.05
+lora_target: all
+freeze_vision_tower: true
+freeze_multi_modal_projector: false
+
+### Dataset
+dataset_dir: /data/wj_mars_ft/dataset
+dataset: mars_mm_sft_train
+eval_dataset: mars_mm_sft_val
+template: __AUTO_TEMPLATE__
+cutoff_len: 6144
+overwrite_cache: true
+preprocessing_batch_size: 64
+preprocessing_num_workers: 4
+dataloader_num_workers: 2
+
+### Output
+output_dir: /data/wj_mars_ft/output/qwen35_9b_mars_lora
+logging_steps: 10
+save_steps: 140
+eval_steps: 140
+eval_strategy: steps
+save_total_limit: 4
+plot_loss: true
+overwrite_output_dir: true
+report_to: none
+
+### Train (1x RTX 3090 24GB -> eff batch = 1 * 16 = 16, 1 epoch = ~560 steps)
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+optim: paged_adamw_8bit
+learning_rate: 1.0e-4
+num_train_epochs: 1.0
+lr_scheduler_type: cosine
+warmup_ratio: 0.05
+bf16: true
+gradient_checkpointing: true

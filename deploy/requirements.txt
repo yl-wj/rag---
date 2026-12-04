@@ -1,0 +1,25 @@
+# Runtime-only dependencies, aligned with the project's working Python 3.11 environment.
+# PDF parsing uses the MinerU HTTP API; local OCR/training/CUDA packages are unnecessary.
+torch==2.14.0+cpu
+fastapi==0.141.1
+uvicorn==0.53.0
+flagembedding==1.4.2
+langchain==1.4.0
+langchain-openai==1.6.2
+langchain-text-splitters==1.1.2
+langgraph==1.2.11
+loguru==0.7.3
+minio==7.2.20
+numpy==2.4.6
+pymilvus==3.0.1
+pymilvus-model==0.3.2
+pymongo==4.18.1
+python-dotenv==1.2.3
+python-multipart==0.0.32
+transformers==4.57.6
+openai-agents==0.4.2
+requests==2.34.2
+sentence-transformers==5.7.0
+accelerate==1.15.0
+peft==0.20.0
+datasets==5.0.1

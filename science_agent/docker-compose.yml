@@ -1,0 +1,68 @@
+name: science-agent
+
+services:
+  science-mysql:
+    image: mysql:8.0
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_bin
+      - --innodb-ft-min-token-size=2
+    environment:
+      MYSQL_DATABASE: science_agent
+      MYSQL_USER: science_agent
+      MYSQL_PASSWORD: ${SCIENCE_DOCKER_MYSQL_PASSWORD:?Run science_agent/start.ps1 -Docker first}
+      MYSQL_ROOT_PASSWORD: ${SCIENCE_DOCKER_MYSQL_ROOT_PASSWORD:?Run science_agent/start.ps1 -Docker first}
+    volumes:
+      - science-mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  science-agent:
+    build:
+      context: ..
+      dockerfile: science_agent/Dockerfile
+      target: runtime
+    env_file:
+      - path: ../.env
+        required: false
+      - path: ../.env.science
+        required: false
+    environment:
+      SCIENCE_STORAGE_BACKEND: mysql
+      SCIENCE_MYSQL_HOST: science-mysql
+      SCIENCE_MYSQL_PORT: "3306"
+      SCIENCE_MYSQL_DATABASE: science_agent
+      SCIENCE_MYSQL_USER: science_agent
+      SCIENCE_MYSQL_PASSWORD: ${SCIENCE_DOCKER_MYSQL_PASSWORD:?Run science_agent/start.ps1 -Docker first}
+      SCIENCE_DATA_DIR: /app/output/science_agent/research
+      SCIENCE_MARS_MM_DIR: /data/mars_mm
+      SCIENCE_EMBEDDING_BACKEND: tfidf
+      SCIENCE_DOCKER_SKIP_IMPORT: ${SCIENCE_DOCKER_SKIP_IMPORT:-0}
+    ports:
+      - "127.0.0.1:${SCIENCE_DOCKER_WEB_PORT:-8011}:8010"
+    volumes:
+      - type: bind
+        source: ${SCIENCE_DOCKER_DATA_DIR:-../output/science_agent/docker/research}
+        target: /app/output/science_agent/research
+      - type: bind
+        source: ${SCIENCE_DOCKER_MARS_MM_DIR:-../output/science_agent/docker/mars_mm}
+        target: /data/mars_mm
+        read_only: true
+    depends_on:
+      science-mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 180s
+    restart: unless-stopped
+
+volumes:
+  science-mysql-data:

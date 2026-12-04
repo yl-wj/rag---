@@ -1,3 +1,8 @@
+> **🔬 独立子项目入口：科学论文多模态循证智能体（MARS-MM · Evidence Lab）**
+> 完整覆盖 **300 篇 13 领域多模态知识库与图表治理**、**`Qwen3.5-9B` 零泄漏 QLoRA 微调（盲测 `0.8837 → 0.9717`）** 及 **本地 7 套件 + 真多模态 Harness 端到端验收**，详见 👉 **[science_agent/README.md](science_agent/README.md)**。
+
+---
+
 # 言陵智库 · 设备手册知识库问答系统
 
 基于 **LangGraph + Milvus + BGE-M3** 的文档知识库系统，包含「文档导入」和「检索问答」两条完整流水线：

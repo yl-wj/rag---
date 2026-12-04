@@ -1,0 +1,35 @@
+flowchart TB
+    Q["问题 + 论文范围 + 检索模式"] --> S["EvidenceWorkspace.search_ms3<br/>调用 ScientificRetriever.search"]
+
+    subgraph CHANNELS["retrieval.py · 三路召回（hybrid）"]
+        direction LR
+        V["向量检索 · 权重 1.0<br/>store.vector_search<br/>应用侧余弦相似度"]
+        L["全文检索 · 权重 1.0<br/>store.lexical_search<br/>MySQL FULLTEXT"]
+        G["图谱检索 · 权重 0.75<br/>graph_search<br/>术语 / 功能路径 → 原文证据"]
+    end
+    S --> V
+    S --> L
+    S --> G
+    V --> RRF["加权 RRF · k = 60<br/>按通道排名累加，保留至多 40 个候选"]
+    L --> RRF
+    G --> RRF
+    RRF --> SORT["名称约束与相关性过滤<br/>主题覆盖排序 + 论文多样性调整"]
+    SORT --> C["默认返回 8 条候选<br/>原文预览 + 证据编号 + 同页上下文编号"]
+
+    C --> EXPOSE["工作区：已暴露编号 / 可见论文<br/>此时尚不能作为最终引用"]
+    EXPOSE --> TRACE["trace_paths → ScientificRetriever.trace<br/>仅追踪已可见论文，最多 6 条路径<br/>跨论文主题对齐标为待验证候选"]
+    TRACE --> OPEN["inspect_evidence<br/>只能打开已暴露编号，每次最多 12 条"]
+    OPEN --> ASSESS{"证据覆盖充分？<br/>agent.py · assess"}
+    ASSESS -->|"不足且预算允许，最多一次"| EXPAND["expand → search_ms3<br/>定向补充检索，不重新执行 trace_paths"]
+    EXPAND --> OPEN
+    ASSESS -->|"覆盖充分 / 已补充 / 预算不足"| FINAL["synthesize → audit<br/>综合回答或原文摘录 → 引用与版本校验"]
+    LIMIT["工作区约束<br/>三种工具共用预算，最多 6 次调用<br/>暴露 → 打开 → 可引用"] -.-> OPEN
+
+    classDef search fill:#eef3ff,stroke:#8198d4,color:#23345c;
+    classDef kgchannel fill:#f0f8f4,stroke:#74a68c,color:#244b37;
+    classDef evidence fill:#f2effc,stroke:#a28ac8,color:#493365;
+    classDef limit fill:#fff6e8,stroke:#d8a75d,color:#705021;
+    class Q,S,V,L,RRF,SORT,C search;
+    class G,TRACE kgchannel;
+    class EXPOSE,OPEN,ASSESS,EXPAND,FINAL evidence;
+    class LIMIT limit;

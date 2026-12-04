@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Evidence Lab · MARS-MM 多模态科学论文智能体</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="Evidence Lab 首页"><span class="brand-mark">M<span>·</span></span><div>Evidence Lab<small>MARS-MM 科研智能体</small></div></a>
+    <div class="sidebar-label">研究工作台</div>
+    <nav aria-label="工作区导航">
+      <button class="nav-button active" data-tab="chat"><span>◈</span> 多模态问答</button>
+      <button class="nav-button" data-tab="graph"><span>⌘</span> MARS 图谱</button>
+      <button class="nav-button" data-tab="library"><span>▤</span> 论文与图库</button>
+    </nav>
+    <div class="scope-title"><span class="sidebar-label">检索范围</span><button id="select-all" class="text-button">全选当前</button></div>
+    <div class="scope-filters">
+      <label><span class="sr-only">按领域筛选</span><select id="scope-domain"><option value="">全部领域</option></select></label>
+      <input id="scope-search" type="search" placeholder="筛选标题 / DOI / ID…" aria-label="筛选论文">
+      <div class="scope-meta"><span id="scope-summary">已选 0 篇</span><button id="clear-scope" class="text-button" type="button">清空</button></div>
+    </div>
+    <div id="paper-scope" class="paper-scope"><p class="muted">正在读取论文库…</p></div>
+    <div class="sidebar-bottom"><span class="status-dot"></span><span id="connection">连接中</span><small id="vlm-badge">MARS · 多模态就绪检测中</small></div>
+  </aside>
+
+  <main>
+    <header class="topbar"><span id="breadcrumb">工作台 / 多模态问答</span><span class="local-badge">MARS-MM · MULTIMODAL SOURCE-GROUNDED</span></header>
+    <div class="page-content">
+      <section class="view active" id="view-chat" aria-label="多模态问答">
+        <div class="page-heading"><div><div class="eyebrow">MATERIAL · ARCHITECTURE · RESPONSE · SYSTEM</div><h1>图文同源，让每个结论回到证据。</h1><p>以 MARS 四层功能架构统一组织多领域材料文献，联动原文、显微图像与响应曲线进行循证推理与条件兼容性核验。</p></div><span class="pill">最多 6 步检索 · ≤4 张图精读</span></div>
+        <div class="stats-row" id="stats"><div class="stat"><span>论文</span><strong>—</strong></div><div class="stat"><span>证据切片</span><strong>—</strong></div><div class="stat"><span>图表资产</span><strong>—</strong></div><div class="stat"><span>MARS 路径</span><strong>—</strong></div></div>
+        <div class="chat-layout">
+          <div class="conversation-column">
+            <section class="question-box">
+              <form id="question-form">
+                <label for="question" class="field-label">你的材料科学研究问题</label>
+                <textarea id="question" placeholder="例如：在钙钛矿或染料敏化太阳能电池论文中，不同微观架构如何影响光电转换效率（PCE）？相关曲线图和电镜图展示了什么？" maxlength="6000" rows="3" required></textarea>
+                <div class="question-actions">
+                  <div class="query-options">
+                    <label><span class="sr-only">检索模式</span><select id="retrieval-mode"><option value="hybrid">混合检索</option><option value="vector">仅向量检索</option><option value="graph">仅图谱检索</option></select></label>
+                    <label class="switch-label"><input type="checkbox" id="use-llm" checked>生成综合回答</label>
+                    <label class="switch-label"><input type="checkbox" id="use-vlm" checked>Qwen 多模态读图</label>
+                  </div>
+                  <button id="ask-button" class="primary-button" type="submit">检索并回答 <span>↗</span></button>
+                </div>
+              </form>
+            </section>
+            <div class="examples" id="examples">
+              <span>试着问</span>
+              <button data-question="在电化学储能（电池/超级电容器）论文中，电极材料与微观架构如何影响比容量和循环稳定性？原文报告了哪些测试条件？">电化学储能 MARS</button>
+              <button data-question="在催化转化论文中，催化剂的微观结构设计如何提升催化活性或降低过电位？附带相关表征与性能曲线。">催化架构与响应</button>
+              <button data-question="染料敏化太阳能电池（DSSC）中 2-thiohydantoin 染料的架构、光电转换效率（PCE）及测试光照条件是什么？">光伏 DSSC 案例</button>
+              <button data-question="在传感与生物电子论文中，不同柔性导电架构的响应性能与测试条件有哪些差异？是否存在条件不兼容？">跨样本条件对比</button>
+            </div>
+            <div id="progress" class="progress-panel hidden" role="status" aria-live="polite"></div>
+            <div id="query-error" class="error-message hidden" role="alert"></div>
+            <section id="answer" class="answer-panel hidden" aria-live="polite"></section>
+            <div id="chat-empty" class="empty-state"><div class="empty-symbol">◈</div><h2>从一个具体的 MARS 问题开始</h2><p>支持按 13 个功能材料领域筛选检索范围。<br>问答自动关联原论文图片，并支持调用服务器 Qwen 深度读图与条件兼容性门控检查。</p><div class="workflow"><span>混合检索</span><i>→</i><span>MARS 路径</span><i>→</i><span>打开原文与原图</span><i>→</i><span>Qwen 观测账本</span><i>→</i><span>门控审计作答</span></div></div>
+          </div>
+          <aside class="evidence-column">
+            <div class="panel-heading">
+              <div class="panel-tabs">
+                <button id="tab-ev" class="panel-tab active" type="button">原文证据 <span id="evidence-count">0</span></button>
+                <button id="tab-fig" class="panel-tab" type="button">关联原图 <span id="asset-count">0</span></button>
+              </div>
+            </div>
+            <div id="evidence-list"><div class="evidence-empty">问答完成后，已打开的原文证据与关联原图会出现在这里。<br><br>仅本次工作区打开的原文与图片允许被引用。</div></div>
+            <div id="asset-list" class="hidden"><div class="evidence-empty">本次问答尚未打开关联论文图片。</div></div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="view" id="view-graph" aria-label="MARS 知识图谱">
+        <div class="page-heading"><div><div class="eyebrow">MARS FUNCTIONAL TRAJECTORIES</div><h1>Material → Architecture → Response → System</h1><p>以 MARS 四层统一建模各领域功能材料机制，缺失角色与关系显式留白。点击节点或边查看原文证据与实验条件。</p></div></div>
+        <div class="graph-toolbar">
+          <div class="segmented"><button class="active" id="show-paths">MARS 路径</button><button id="show-entities">全部实体</button></div>
+          <label><span class="sr-only">按领域筛选图谱</span><select id="graph-domain"><option value="">全部领域</option></select></label>
+          <label><span class="sr-only">按论文筛选图谱</span><select id="graph-paper"><option value="">当前范围前 60 条路径</option></select></label>
+          <span id="graph-count" class="muted"></span>
+          <button class="secondary-button" id="graph-reset">重置视图</button>
+        </div>
+        <div class="graph-layout">
+          <div class="graph-board"><svg id="knowledge-graph" viewBox="0 0 1160 760" role="img" aria-label="可缩放与拖动的 MARS 知识图谱"></svg><div class="graph-hint">滚轮缩放 · 拖动平移 · 点击查看出处与条件</div></div>
+          <aside class="graph-detail" id="graph-detail">
+            <h2>MARS 功能架构</h2>
+            <p class="muted">系统已统一采用 MARS 四层功能角色（同时兼容历史 MS³ 轨迹映射），已报道路径、部分路径与缺失关系分别标记。</p>
+            <div class="legend">
+              <span><i class="material"></i>Material 材料</span>
+              <span><i class="sensor"></i>Architecture 架构</span>
+              <span><i class="signal"></i>Response 响应</span>
+              <span><i class="system"></i>System 系统</span>
+            </div>
+            <div class="detail-note">DISCUSSES 表示文献出现该术语。跨论文同名材料不代表实验条件兼容，须经 G(i,j) 条件门控核验。</div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="view" id="view-library" aria-label="论文与图库">
+        <div class="page-heading"><div><div class="eyebrow">MARS-MM MULTIMODAL CORPUS</div><h1>300 篇多模态材料文献与图表资产。</h1><p>支持 13 个功能材料领域筛选、原图画廊预览、服务器 Qwen 单图精读，以及上传新 PDF 自动抽取 MARS 路径与图表。</p></div></div>
+        <section class="upload-box" id="upload-box"><div><h2>添加新科学文献</h2><p>选择或拖入 PDF（每次最多 5 篇，单篇 ≤ 30 MB），自动提取原文、图片与 MARS 路径。</p></div><form id="upload-form"><label><span class="sr-only">文献类型</span><select id="document-kind"><option value="research_paper">研究论文</option><option value="research_plan">研究计划</option><option value="review">综述</option></select></label><label class="secondary-button file-label">选择 PDF<input id="pdf-files" type="file" accept="application/pdf,.pdf" multiple></label><button class="primary-button" id="upload-button" type="submit">导入文献</button></form><p id="upload-message" class="upload-message" role="status" aria-live="polite">尚未选择文件</p></section>
+        <div class="library-toolbar">
+          <select id="library-domain" aria-label="论文库领域筛选"><option value="">全部领域</option></select>
+          <input id="library-search" type="search" placeholder="搜索论文标题、DOI、期刊或 paper_id…" aria-label="搜索论文库">
+          <span id="library-summary" class="muted"></span>
+          <div class="pager"><button id="page-prev" class="secondary-button" type="button">上一页</button><span id="page-info" class="muted">1 / 1</span><button id="page-next" class="secondary-button" type="button">下一页</button></div>
+        </div>
+        <div id="library-list" class="library-grid"></div>
+        <p class="library-note">已支持直接导入 MARS-MM 多模态子集（300 篇及以上）与手工上传 PDF。所有原图与 PDF 均保持原文溯源。</p>
+      </section>
+    </div>
+    <footer>Evidence Lab · MARS-MM <span>科学判断从可检查的多模态来源开始</span><span id="embedding-label"></span></footer>
+  </main>
+  <dialog id="evidence-dialog"><button id="close-dialog" class="dialog-close" aria-label="关闭弹窗">×</button><div id="dialog-content"></div></dialog>
+</body>
+</html>

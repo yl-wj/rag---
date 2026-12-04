@@ -1,0 +1,8 @@
+{
+  "purpose":"architecture_reference_only",
+  "documents":[
+    {"file":"chen.pdf","sha256":"f121aad428994ed1e6481bcc5c3ca39b0c849b27dc0554b0cf2314ea7c756ad0","use":"PathAnchor: bounded tools, opened-evidence workspace, claim citations and evidence boundaries"},
+    {"file":"01_MS3_Main_Manuscript_Linenumbered.pdf","sha256":"4c0aa2cb542a1653ce7e88a838cdab5145b98dc77195b303b9e1cb6a0c1d6674","use":"Evidence-first extraction, role grounding, directed Material-Sensor-Signal-System trajectories and explicit missingness"},
+    {"file":"MARS_Graph_WWW_Research_Plan_20261010.pdf","sha256":"60582ed477f73ed4e9bbbb36e3874566ab4cbd99f1477a78ac13694a1b0a6b86","use":"Preserve material-structure-response-application distinctions, source conditions and unvalidated cross-paper combinations"}
+  ]
+}

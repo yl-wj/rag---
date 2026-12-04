@@ -13,7 +13,6 @@ from .knowledge import build_knowledge, build_mars_mm_knowledge
 from .store import ScienceStore, dumps, utc_now
 from .text import clean_page, index_tokens, split_page
 from .config import PROJECT_ROOT
-from .acquire import source_path
 
 DOMAIN_NAMES_ZH = {
     "electrochemical_storage": "电化学储能",
@@ -643,21 +642,3 @@ class CorpusImporter:
         return {"imported": sum(1 for r in reports if r["status"] == "imported"),
                 "unchanged": sum(1 for r in reports if r["status"] == "unchanged"),
                 "stats": self.store.stats()}
-#manifest实际上指的是corpus.json文件
-    #它读取 corpus.json 和配套的 annotations.json，把每篇文档转换成带 path、kind、metadata、annotations 的 spec 列表，
-    # 再交给 import_documents 完成真正的解析与入库。
-    def import_manifest(self, manifest: Path, source_dir: Path | None = None, refresh=False):
-        manifest = manifest.resolve()
-        content = json.loads(manifest.read_text(encoding="utf-8"))
-        annotations_path = content.get("annotations")
-        annotations = json.loads((manifest.parent / annotations_path).read_text(encoding="utf-8")) if annotations_path else {}
-        specs = []
-        for item in content["documents"]:
-            item = dict(item)
-            source = source_path(item.pop("source"), self.store.settings, manifest)
-            if source_dir:
-                source = source_dir / source.name
-            elif not source.is_absolute():
-                source = manifest.parent / source
-            specs.append({**item, "path": source, "annotations": annotations.get(item.get("key"))})
-        return self.import_documents(specs, refresh=refresh)

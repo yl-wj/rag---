@@ -1,0 +1,17 @@
+services:
+  science-agent:
+    build:
+      target: bge
+    environment:
+      SCIENCE_EMBEDDING_BACKEND: bge-m3
+      SCIENCE_BGE_MODEL_PATH: /models/bge-m3
+      SCIENCE_BGE_DEVICE: cpu
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    volumes:
+      - type: bind
+        source: ${SCIENCE_DOCKER_BGE_MODEL_PATH:?Use start.ps1 -Docker with a valid SCIENCE_BGE_MODEL_PATH}
+        target: /models/bge-m3
+        read_only: true
+        bind:
+          create_host_path: false

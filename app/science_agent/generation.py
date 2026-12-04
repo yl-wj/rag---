@@ -147,8 +147,10 @@ def audit_draft(draft, opened, opened_assets=None):
     opened_assets = opened_assets or {}
     source_labels = {eid.split(":")[0]: item.get("paper_metadata", {}).get("short_name") or item.get("paper_title", "所引文献")
                      for eid, item in opened.items()}
-    #用正则（L138）找出文本里像 P_1a2b3c:E0005、FD_EXP_01、DL01_xxx:E0002 这样的内部论文/证据编号；
-    id_pattern = re.compile(r"(?:P_[a-zA-Z0-9_]+|FD_EXP_[a-zA-Z0-9]+|DL\d+_[a-zA-Z0-9._-]+)(?::E\d+)?")
+    # 匹配内部论文/证据编号（带 :E 编号的 P_*，或真实结构化 ID），避免误伤论文正文里的物理变量如 P_on / P_0 / P_c
+    id_pattern = re.compile(
+        r"\b(?:P_[a-zA-Z0-9_]+:E\d+|(?:P_(?:[0-9a-f]{12}|\d{4,}|MS3T_\d+)|FD_EXP_[a-zA-Z0-9]+|DL\d+_[a-zA-Z0-9._-]+|HI_LOCAL_\d+)(?::E\d+)?)\b"
+    )
 
     # 替换前：P_1a2b3c: E0005报道该材料灵敏度达到12.5
     # 替换后：《某CNT应变传感器论文》 报道该材料灵敏度达到12.5
